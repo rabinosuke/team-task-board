@@ -1,0 +1,52 @@
+# タスクボードの画面遷移図
+
+実線は画面を開く流れ。点線はボードや一覧への反映、メール送信を表す。 [基本設計書](./basic-design.md)
+
+## ボードまわり
+
+```mermaid
+flowchart TD
+    Login["社員ログイン"] --> Teams["チーム一覧"]
+    Teams -->|ボードを開く| Board["ボード<br/>未着手・作業中・完了"]
+    Teams -->|作成権限あり| Create["チーム作成"]
+    Create -->|作成完了| Board
+
+    Board -->|カードを押すと右側に開く| Detail["チケット詳細<br/>添付資料・変更履歴"]
+    Board -->|新規起票| Form["起票フォーム（右側）"]
+    Board --> Requests["起票申請<br/>自分の申請・承認待ち（承認権限あり）"]
+    Board --> Finished["完了済み一覧"]
+    Board --> Archived["アーカイブ一覧"]
+    Board -->|リーダー| Settings["チーム設定<br/>メンバー・操作権限"]
+
+    Finished -->|チケットを選ぶ| Detail
+    Archived -->|チケットを選ぶ| Detail
+    Form -->|起票・申請が完了したら閉じる| Board
+    Form -.->|申請で承認待ちに追加| Requests
+    Requests --> RequestDetail["申請詳細"]
+    RequestDetail -.->|承認で未着手に追加| Board
+```
+
+## 会社・社員管理
+
+```mermaid
+flowchart TD
+    Operator["運営者専用ログイン"] --> Company["会社管理<br/>会社登録・最初の管理者を招待"]
+
+    Login["社員ログイン"] --> Teams["チーム一覧"]
+    Teams -->|会社管理者| Employees["社員管理"]
+    Employees --> Manual["社員の手入力登録"]
+    Employees --> CSV["CSV取込"]
+    Employees --> Invite["招待管理"]
+    Manual -->|登録完了| Employees
+    CSV -->|ファイルを選ぶ| CSVReview["取込内容の確認"]
+    CSVReview -->|登録完了| CSVResult["登録結果"]
+    CSVResult -->|閉じる| CSV
+
+    Company -.-> InviteMail["招待メール"]
+    Invite -.-> InviteMail
+    Login -->|パスワードを忘れた方| Reset["再設定の申込み"]
+    Reset -.-> ResetMail["再設定メール"]
+    InviteMail -->|メールのリンク| Password["パスワード設定"]
+    ResetMail -->|メールのリンク| Password
+    Password -->|設定完了| Login
+```
