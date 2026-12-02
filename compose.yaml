@@ -1,0 +1,23 @@
+# Composeで動かすサービスの一覧。
+services:
+  # フロントエンド用のサービス名。コマンドで指定する名前も frontend。
+  frontend:
+    # ビルドしてできるDockerイメージの名前。
+    image: team-task-board-frontend
+
+    # イメージを作るときの設定。
+    build:
+      # compose.yaml から見た docker フォルダをビルドに使う。
+      context: ./docker
+
+      # context で指定したフォルダの中から、このDockerfileを読む。
+      dockerfile: frontend.Dockerfile
+
+    # コンテナを起動するときに、Macのフォルダをつなぐ。
+    volumes:
+      # 左の . はMacのプロジェクトフォルダ。
+      # 右の /workspace はコンテナ内でそのフォルダが見える場所。
+      - ".:/workspace"
+        # Macからコンテナ内のNext.jsにつなぐ。
+    ports:
+      - "127.0.0.1:3000:3000"
