@@ -11,13 +11,15 @@ services:
       context: ./docker
 
       # context で指定したフォルダの中から、このDockerfileを読む。
-      dockerfile: frontend.Dockerfile
+      dockerfile: dev.Dockerfile
 
-    # コンテナを起動するときに、Macのフォルダをつなぐ。
+    # フロント用のコマンドを実行するフォルダ。
+    working_dir: /workspace/frontend
+    # コンテナ起動時にNext.jsの開発サーバーを起動する。
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+
+    # Macのフロント用フォルダをコンテナにつなぐ。
     volumes:
-      # 左の . はMacのプロジェクトフォルダ。
-      # 右の /workspace はコンテナ内でそのフォルダが見える場所。
-      - ".:/workspace"
-        # Macからコンテナ内のNext.jsにつなぐ。
+      - "./frontend:/workspace/frontend"
     ports:
       - "127.0.0.1:3000:3000"
