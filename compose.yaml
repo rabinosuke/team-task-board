@@ -23,3 +23,16 @@ services:
       - "./frontend:/workspace/frontend"
     ports:
       - "127.0.0.1:3000:3000"
+    # API用のサービス。
+  task-board-api:
+    image: team-task-board-api
+    build:
+      context: ./docker
+      dockerfile: dev.Dockerfile
+    # API用のコマンドを実行するコンテナ内の場所。
+    working_dir: /workspace/task-board-api
+    # APIコンテナの起動時にNext.jsの開発サーバーを立ち上げる。
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    # MacのAPI用フォルダをコンテナにつなぐ。
+    volumes:
+      - "./task-board-api:/workspace/task-board-api"
