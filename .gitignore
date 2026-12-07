@@ -1,3 +1,5 @@
 .DS_Store
 /frontend/AGENTS.md
+/platform-api/AGENTS.md
 /task-board-api/AGENTS.md
+/.env

@@ -17,22 +17,65 @@ services:
     working_dir: /workspace/frontend
     # コンテナ起動時にNext.jsの開発サーバーを起動する。
     command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    environment:
+      PLATFORM_API_ORIGIN: "http://platform-api:3000"
 
     # Macのフロント用フォルダをコンテナにつなぐ。
     volumes:
       - "./frontend:/workspace/frontend"
-    ports:
-      - "127.0.0.1:3000:3000"
-    # API用のサービス。
-  task-board-api:
-    image: team-task-board-api
+
+  # ログインとセッションを担当する共通基盤API。
+  platform-api:
+    image: team-task-board-platform-api
     build:
       context: ./docker
       dockerfile: dev.Dockerfile
     # API用のコマンドを実行するコンテナ内の場所。
-    working_dir: /workspace/task-board-api
+    working_dir: /workspace/platform-api
     # APIコンテナの起動時にNext.jsの開発サーバーを立ち上げる。
     command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    depends_on:
+      db:
+        condition: service_healthy
+    # APIはアプリ用のDBユーザーで接続する。
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-}
+      PGUSER: ${POSTGRES_APP_USER:-}
+      PGPASSWORD: ${POSTGRES_APP_PASSWORD:-}
     # MacのAPI用フォルダをコンテナにつなぐ。
     volumes:
-      - "./task-board-api:/workspace/task-board-api"
+      - "./platform-api:/workspace/platform-api"
+
+  # 開発用のPostgreSQL。
+  db:
+    image: postgres:18
+    environment:
+      - POSTGRES_DB
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_APP_USER
+      - POSTGRES_APP_PASSWORD
+    volumes:
+      - "postgres_data:/var/lib/postgresql"
+      - "./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro"
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  # ブラウザからの入口。画面と認証APIを同じURLで使えるようにする。
+  nginx:
+    image: nginx/nginx-unprivileged:1.30.8-alpine@sha256:00dd7b9d89a7683b2681184cbaa9535aa98d93d3a138ddd9ad323a16f000e35c
+    depends_on:
+      - frontend
+      - platform-api
+    ports:
+      - "127.0.0.1:3000:8080"
+    volumes:
+      - "./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"
+
+volumes:
+  postgres_data:
