@@ -1,3 +1,14 @@
+# 3つのアプリで共通のビルド設定。
+x-app-build: &app-build
+
+  # このファイルがあるプロジェクト直下をビルド範囲にする。
+  context: .
+  dockerfile: docker/dev.Dockerfile
+
+# Macのプロジェクト全体を、コンテナ内の /workspace につなぐ。
+x-app-volumes: &app-volumes
+  - ".:/workspace"
+
 # Composeで動かすサービスの一覧。
 services:
   # フロントエンド用のサービス名。コマンドで指定する名前も frontend。
@@ -6,34 +17,25 @@ services:
     image: team-task-board-frontend
 
     # イメージを作るときの設定。
-    build:
-      # compose.yaml から見た docker フォルダをビルドに使う。
-      context: ./docker
-
-      # context で指定したフォルダの中から、このDockerfileを読む。
-      dockerfile: dev.Dockerfile
+    build: *app-build
 
     # フロント用のコマンドを実行するフォルダ。
     working_dir: /workspace/frontend
     # コンテナ起動時にNext.jsの開発サーバーを起動する。
-    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    command: ["pnpm", "run", "dev", "--hostname", "0.0.0.0"]
     environment:
       PLATFORM_API_ORIGIN: "http://platform-api:3000"
 
-    # Macのフロント用フォルダをコンテナにつなぐ。
-    volumes:
-      - "./frontend:/workspace/frontend"
+    volumes: *app-volumes
 
   # ログインとセッションを担当する共通基盤API。
   platform-api:
     image: team-task-board-platform-api
-    build:
-      context: ./docker
-      dockerfile: dev.Dockerfile
+    build: *app-build
     # API用のコマンドを実行するコンテナ内の場所。
     working_dir: /workspace/platform-api
     # APIコンテナの起動時にNext.jsの開発サーバーを立ち上げる。
-    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    command: ["pnpm", "run", "dev", "--hostname", "0.0.0.0"]
     depends_on:
       db:
         condition: service_healthy
@@ -43,9 +45,24 @@ services:
       PGDATABASE: ${POSTGRES_DB:-}
       PGUSER: ${POSTGRES_APP_USER:-}
       PGPASSWORD: ${POSTGRES_APP_PASSWORD:-}
-    # MacのAPI用フォルダをコンテナにつなぐ。
-    volumes:
-      - "./platform-api:/workspace/platform-api"
+    volumes: *app-volumes
+    # チケット・承認・ボードを担当するAPI。
+  task-board-api:
+    # ビルドして作るDockerイメージの名前。
+    image: team-task-board-api
+
+    build: *app-build
+
+    # コンテナ内でnpmコマンドを実行する場所。
+    working_dir: /workspace/task-board-api
+
+    # 起動時にNext.jsの開発サーバーを立ち上げる。
+    # 0.0.0.0で待ち受けると、他のコンテナからも接続できる。
+    command: ["pnpm", "run", "dev", "--hostname", "0.0.0.0"]
+    environment:
+        PLATFORM_API_ORIGIN: "http://platform-api:3000"
+
+    volumes: *app-volumes
 
   # 開発用のPostgreSQL。
   db:

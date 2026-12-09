@@ -1,0 +1,19 @@
+# Gitの履歴
+.git
+
+# 各アプリにインストール済みのパッケージとpnpmのキャッシュ
+**/node_modules
+**/.pnpm-store
+
+# Next.js・TypeScriptのビルド結果とテストの出力
+**/.next
+**/*.tsbuildinfo
+**/coverage
+
+# ローカルの環境変数ファイルと鍵
+**/.env
+**/.env.*
+**/*.pem
+
+# macOSが作るファイル
+**/.DS_Store

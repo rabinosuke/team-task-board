@@ -10,16 +10,18 @@
   },
   "dependencies": {
     "argon2": "^0.45.2",
-    "drizzle-orm": "^0.45.4",
-    "next": "16.5.0",
-    "pg": "^8.23.1"
+    "drizzle-orm": "catalog:",
+    "next": "catalog:",
+    "pg": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
-    "@types/pg": "^8.23.1",
-    "@types/react": "^19",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "@types/react": "catalog:",
     "drizzle-kit": "^0.31.11",
-    "typescript": "^5",
+    "typescript": "catalog:",
     "vitest": "^5.1.2"
   }
 }

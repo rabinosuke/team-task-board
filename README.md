@@ -4,26 +4,47 @@
 
 ## 開発環境の起動
 
-Docker Desktopを起動し、`compose.yaml` があるフォルダで以下を実行します。
-
 ### 初回セットアップ
 
-`.env.example` を `.env` として保存し、`POSTGRES_PASSWORD` と `POSTGRES_APP_PASSWORD` に別々の開発用パスワードを設定します。`openssl rand -hex 24` で生成できます。
+Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で作業します。
 
-```bash
-docker compose build frontend platform-api
-docker compose run --rm --no-deps frontend npm ci
-docker compose run --rm --no-deps platform-api npm ci
-docker compose run --rm --env-from-file .env platform-api npm exec -- drizzle-kit migrate
-```
+1. 開発用の設定ファイル `.env` を作ります。すでに設定済みの場合は手順2に進みます。
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   `.env` を開き、`POSTGRES_PASSWORD` と `POSTGRES_APP_PASSWORD` に別々の開発用パスワードを設定して保存します。パスワードは `openssl rand -hex 24` で1つずつ生成できます。
+
+2. フロント、共通基盤API、ボードAPIのDockerイメージをビルドします。
+
+   ```bash
+   docker compose build frontend platform-api task-board-api
+   ```
+
+3. 3アプリ分のパッケージを、共通の `pnpm-lock.yaml` に記録されたバージョンでインストールします。`frontend` の一時コンテナを使い、プロジェクト直下に対応する `/workspace` で1回実行します。
+
+   ```bash
+   docker compose run --rm --no-deps -w /workspace frontend pnpm install --frozen-lockfile
+   ```
+
+4. 開発用DBにマイグレーションを適用して、アプリが使うテーブルを作成します。DBはこのコマンドで起動し、接続できる状態になってからマイグレーションが始まります。
+
+   ```bash
+   docker compose run --rm --env-from-file .env platform-api pnpm exec drizzle-kit migrate
+   ```
+
+初回セットアップが終わったら、次の「普段の起動」に進みます。
 
 ### 普段の起動
 
+プロジェクト直下で次を実行します。3つのアプリ、Nginx、開発用DBがバックグラウンドで起動します。
+
 ```bash
-docker compose up -d nginx
+docker compose up -d
 ```
 
-ブラウザで [localhost:3000/login](http://localhost:3000/login) を開きます。Nginxは `/api/auth/` を `platform-api` に、画面のリクエストを `frontend` に転送します。
+ブラウザで [社員ログイン画面](http://localhost:3000/login) を開きます。Nginxが画面へのアクセスを `frontend` に、`/api/auth/` へのアクセスを `platform-api` に転送します。
 
 ### 停止
 

@@ -1,0 +1,20 @@
+# pnpmで一緒に管理するアプリのフォルダ
+packages:
+  - frontend
+  - platform-api
+  - task-board-api
+
+# 複数のアプリで使うライブラリのバージョン
+allowBuilds:
+  argon2: true
+  esbuild: true
+catalog:
+  next: "16.5.0"
+  react: "19.3.1"
+  react-dom: "19.3.1"
+  typescript: "5.9.3"
+  "@types/react": "19.3.3"
+  "@types/node": "24.19.4"
+  drizzle-orm: "0.45.4"
+  pg: "8.23.1"
+  "@types/pg": "8.23.1"
