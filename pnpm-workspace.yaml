@@ -3,7 +3,7 @@ packages:
   - frontend
   - platform-api
   - task-board-api
-
+  - packages/db-client
 # 複数のアプリで使うライブラリのバージョン
 allowBuilds:
   argon2: true

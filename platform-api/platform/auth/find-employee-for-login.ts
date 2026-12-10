@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@team-task-board/db-client";
 import { companies, employees } from "@/db/schema/accounts";
 
 // ログイン画面に入力された会社IDと社員IDで、社員を探す。
@@ -7,6 +7,8 @@ export async function findEmployeeForLogin(
   companyCode: string,
   employeeCode: string,
 ) {
+    // ログインで社員を検索するときに、DB操作に使うDrizzleを取得する。
+  const db = getDb();
   const [employee] = await db
     // ログイン処理で使う3項目を取得する。
     .select({

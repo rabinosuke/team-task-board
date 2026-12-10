@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { db } from "@/db";
+import { getDb } from "@team-task-board/db-client";
 import { employeeSessions } from "@/db/schema/sessions";
 import { hashSessionToken } from "./session-token";
 
@@ -16,6 +16,8 @@ export async function createEmployeeSession(employeeId: string) {
   // 現在時刻に有効期間を足して、期限を決める。
   const expiresAt = new Date(Date.now() + EMPLOYEE_SESSION_DURATION_MS);
 
+  // セッションの登録に使うDrizzleを取得する。
+  const db = getDb();
   // 社員セッションを1行登録し、DBへの保存が終わるまで待つ。
   await db.insert(employeeSessions).values({
     employeeId,

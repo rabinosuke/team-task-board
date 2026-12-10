@@ -59,8 +59,16 @@ services:
     # 起動時にNext.jsの開発サーバーを立ち上げる。
     # 0.0.0.0で待ち受けると、他のコンテナからも接続できる。
     command: ["pnpm", "run", "dev", "--hostname", "0.0.0.0"]
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-        PLATFORM_API_ORIGIN: "http://platform-api:3000"
+      PLATFORM_API_ORIGIN: "http://platform-api:3000"
+      # 現在のボード検索に必要なチーム・所属の2表を読める専用ユーザー。
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-}
+      PGUSER: task_board_api
+      PGPASSWORD: ${POSTGRES_BOARD_PASSWORD:-}
 
     volumes: *app-volumes
 
@@ -82,6 +90,31 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+    # チームの権限テストに使うPostgreSQL。
+  test-db:
+    image: postgres:18
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: task_board_test
+      POSTGRES_USER: test_admin
+      POSTGRES_PASSWORD: test_admin_password
+      POSTGRES_APP_USER: test_app
+      POSTGRES_APP_PASSWORD: test_app_password
+
+    # 普段のDBと同じ初期化SQLで、アプリ用のDBユーザーを作る。
+    volumes:
+      - "./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro"
+
+    # テストデータは一時領域に置き、コンテナを停止すると消える。
+    tmpfs:
+      - /var/lib/postgresql
+
+    # PostgreSQLが接続を受け付けるようになったか確認する。
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test_admin", "-d", "task_board_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   # ブラウザからの入口。画面と認証APIを同じURLで使えるようにする。
   nginx:

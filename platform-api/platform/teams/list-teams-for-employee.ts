@@ -1,8 +1,10 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { db } from "@/db";
-import { teamMemberships, teams } from "@/db/schema/teams";
+import { getDb } from "@team-task-board/db-client";
+import { teamMemberships, teams } from "../../../task-board-api/db/schema/teams";
 
 function selectActiveTeamsForEmployee(employeeId: string, teamId?: string) {
+  // 所属チームを検索するタイミングで、DB操作に使うDrizzleを取得する。
+  const db = getDb();
   return db
     .select({
       teamId: teams.id,

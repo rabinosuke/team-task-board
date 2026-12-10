@@ -10,7 +10,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { companies, employees } from "./accounts";
+import { companies, employees } from "../../../platform-api/db/schema/accounts";
 
 // チームでチケットをどう起票できるか。
 export const teamCreationMode = pgEnum("team_creation_mode", [

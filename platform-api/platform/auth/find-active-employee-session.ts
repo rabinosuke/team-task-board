@@ -1,30 +1,39 @@
 import { and, eq, gt, isNull } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@team-task-board/db-client";
+import { employees } from "@/db/schema/accounts"; // ① 社員マスタを読み込む
 import { employeeSessions } from "@/db/schema/sessions";
 import { hashSessionToken } from "./session-token";
 
 export async function findActiveEmployeeSession(token: string | undefined) {
-  // Cookieがない場合や、発行したトークンの形式と合わない場合は無効。
+  // Cookieにトークンがない場合や、発行時の形式と違う場合は無効。
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
     return null;
   }
 
-  // 受け取ったトークンを、登録時と同じ方法でハッシュ化する。
+  // DBに保存したハッシュと照合するため、受け取ったトークンをハッシュ化する。
   const tokenHash = hashSessionToken(token);
 
+    // 社員を検索するタイミングで、DB操作に使うDrizzleを取得する。
+  const db = getDb();
   const [session] = await db
-    .select({ employeeId: employeeSessions.employeeId })
+    // ② 検索結果として受け取る3項目を指定する。
+    .select({
+      employeeId: employeeSessions.employeeId,
+      companyId: employees.companyId,
+      isCompanyAdmin: employees.isCompanyAdmin,
+    })
     .from(employeeSessions)
+    // ③ セッションの社員IDと、社員マスタの内部IDが一致する行を結び付ける。
+    .innerJoin(employees, eq(employeeSessions.employeeId, employees.id))
     .where(
       and(
-        // ハッシュが一致し、有効期限内で、まだ失効していない行を探す。
-        eq(employeeSessions.tokenHash, tokenHash),
-        gt(employeeSessions.expiresAt, new Date()),
-        isNull(employeeSessions.revokedAt),
+        eq(employeeSessions.tokenHash, tokenHash), // トークンが一致する
+        gt(employeeSessions.expiresAt, new Date()), // 有効期限内である
+        isNull(employeeSessions.revokedAt), // まだ失効していない
       ),
     )
     .limit(1);
 
-  // 有効なら社員の内部IDを含む結果を、見つからなければ null を返す。
+  // 有効なら社員情報を、該当するセッションがなければ null を返す。
   return session ?? null;
 }

@@ -14,7 +14,7 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
    cp .env.example .env
    ```
 
-   `.env` を開き、`POSTGRES_PASSWORD` と `POSTGRES_APP_PASSWORD` に別々の開発用パスワードを設定して保存します。パスワードは `openssl rand -hex 24` で1つずつ生成できます。
+   `.env` を開き、`POSTGRES_PASSWORD`、`POSTGRES_APP_PASSWORD`、`POSTGRES_BOARD_PASSWORD` に別々の開発用パスワードを設定して保存します。パスワードは `openssl rand -hex 24` で1つずつ生成できます。
 
 2. フロント、共通基盤API、ボードAPIのDockerイメージをビルドします。
 
@@ -33,6 +33,14 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
    ```bash
    docker compose run --rm --env-from-file .env platform-api pnpm exec drizzle-kit migrate
    ```
+
+5. チーム・所属の2表ができたら、ボードAPI用のDBユーザーを用意します。既存の開発DBにも同じ手順が使えます。既存の `.env` を使う場合は、先に `POSTGRES_BOARD_PASSWORD` を追加してください。
+
+   ```bash
+   docker compose run --rm --no-deps -T --env-from-file .env db sh < docker/postgres/setup-board-role.sh
+   ```
+
+   ボードAPIは `task_board_api` で接続します。このユーザーには、現在のチーム検索で使う `teams` と `team_memberships` の読み取り権限を付与します。再実行しても作成済みユーザーのパスワードは維持されます。
 
 初回セットアップが終わったら、次の「普段の起動」に進みます。
 
