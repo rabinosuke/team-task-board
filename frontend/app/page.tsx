@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { getTeams } from "@/lib/platform/teams-api";
+import Link from "next/link";
 
 export default function HomePage() {
   // セッション確認を待つ間に表示する内容。
@@ -24,6 +25,13 @@ async function TeamListPage() {
           {teams.map((team) => (
             <li key={team.teamId}>
               {team.name}（{team.role === "leader" ? "リーダー" : "メンバー"}）
+              <Link
+                href={`/teams/${team.teamId}/board`}
+                className="ml-3 underline"
+                aria-label={`${team.name}のボードを開く`}
+              >
+                ボードを開く
+              </Link>
             </li>
           ))}
         </ul>
