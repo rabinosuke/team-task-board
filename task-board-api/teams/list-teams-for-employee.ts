@@ -2,9 +2,16 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import { teamMemberships, teams } from "../db/schema/teams";
 
-function selectActiveTeamsForEmployee(employeeId: string, teamId?: string) {
-  // 所属チームを検索するタイミングで、DB操作に使うDrizzleを取得する。
+// チーム検索に使う、ログイン中の社員の情報。
+type EmployeeIdentity = {
+  companyId: string;
+  employeeId: string;
+};
+
+// 一覧と詳細で共通して使う、現在の所属チームの検索。
+function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: string) {
   const db = getDb();
+
   return db
     .select({
       teamId: teams.id,
@@ -21,24 +28,27 @@ function selectActiveTeamsForEmployee(employeeId: string, teamId?: string) {
     )
     .where(
       and(
-        eq(teamMemberships.employeeId, employeeId),
+        // ログイン中の社員と同じ会社で、本人が現在も所属していること。
+        eq(teamMemberships.companyId, employee.companyId),
+        eq(teamMemberships.employeeId, employee.employeeId),
         isNull(teamMemberships.leftAt),
-        // チームIDを渡されたときだけ、そのチームに絞る。
+
+        // 詳細を開くときだけ、指定されたチームに絞る。
         teamId === undefined ? undefined : eq(teams.id, teamId),
       ),
     );
 }
 
-// チーム一覧では、本人が現在所属するチームを名前順に返す。
-export async function listTeamsForEmployee(employeeId: string) {
-  return selectActiveTeamsForEmployee(employeeId).orderBy(
+// 一覧画面用。同名チームの並び順も一定にする。
+export async function listTeamsForEmployee(employee: EmployeeIdentity) {
+  return selectActiveTeamsForEmployee(employee).orderBy(
     asc(teams.name),
     asc(teams.id),
   );
 }
 
-// ボードを開くときは、指定のチームに本人が所属していれば1件返す。
-export async function findTeamForEmployee(employeeId: string, teamId: string) {
-  const [team] = await selectActiveTeamsForEmployee(employeeId, teamId).limit(1);
+// ボード画面用。本人が所属していれば1件、該当しなければ null。
+export async function findTeamForEmployee(employee: EmployeeIdentity, teamId: string) {
+  const [team] = await selectActiveTeamsForEmployee(employee, teamId).limit(1);
   return team ?? null;
 }
