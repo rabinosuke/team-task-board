@@ -1,35 +1,44 @@
 # 開発引き継ぎ
 
-更新日 2026-12-11
+更新日 2026-12-14
+
+**所属チームの一覧・詳細の検索と結合テストが完了。次はチケットテーブルを作る。** 社員がログインしてチームを選び、ボードを開くところまで動く。チーム名はDBから取得している。3列のカードはまだ画面内のサンプルデータ。
 
 ## 次にやること
 
-**社員Aで所属チームを検索すると、開発チームだけが返る結合テストを完成させる。** [書きかけのテスト](../task-board-api/teams/list-teams-for-employee.integration.test.ts) と [検索関数](../task-board-api/teams/list-teams-for-employee.ts) を一緒に開く。
+1. [チケットの定義](db-design.md#チケット-tickets)と[状態の対応表](db-design.md#チケットの状態)を開く。[チーム・所属の定義](../task-board-api/db/schema/teams.ts)を参考に、`task-board-api/db/schema/tickets.ts` を新規作成する。まず申請状態 `approval_status` と作業フェーズ `work_status` を別々に定義する。
+2. `tickets` にチーム内で重複しない番号と、起票者・担当者の所属を参照する外部キーを設定する。担当者は未割当を許可する。[Drizzleの設定](../platform-api/drizzle.config.ts)は両APIの定義を読む。既存の `platform-api/drizzle/` に差分を生成し、SQLを確認してから開発用DBとテスト用DBにそれぞれ適用する。
+3. [ボードAPI用のDB権限](../docker/postgres/setup-board-role.sh)は現在 `teams` と `team_memberships` の読み取りのみ。テーブル作成後に `tickets` の読み取り権限も追加し、テスト用カードで所属チームの絞り込みを確認する。承認不要・承認済みのカードを対象に、アーカイブ済みと完了から14日経過したカードをボードから外す。
+4. [切り替えの手順](basic-design.md#既存実装を切り替える順序)に沿ってボードAPIの一覧・詳細・ボード取得を実装する。チーム作成権限は[既存DBからの移行](db-design.md#既存dbからの移行)も確認する。新しいAPIを検証してから画面とNginxの接続先を切り替え、共通基盤側の旧チームAPIを撤去する。
 
-| テスト用の所属 | 社員Aの検索結果 |
+**次の動作確認**　ブラウザでチームを切り替えると、選んだチームのDB上のカードだけが「未着手・作業中・完了」に分かれて表示される。初回リリースは通常社員の操作を優先し、SaaS運営者画面は後で作る。
+
+## 現在の実装
+
+| 部分 | 実装済みの内容と未接続の箇所 |
 | --- | --- |
-| 社員Aが開発チームに現在も所属 | 開発チームが役割付きで1件返る |
-| 社員Aが営業チームを脱退済み | 営業チームは含まれない |
-| 経理チームには社員Bだけが所属 | 経理チームは含まれない |
+| 画面 | [チーム一覧](../frontend/app/page.tsx)から[ボード](../frontend/app/teams/%5BteamId%5D/board/page.tsx)へ遷移できる。[一覧・詳細の取得](../frontend/lib/platform/teams-api.ts)はフロントのNext.jsサーバーから `platform-api` を呼ぶ。カードは `SAMPLE_TICKETS` を使用中。 |
+| 共通基盤 | `platform-api` が会社・社員・ログイン・セッションを担当する。[内部API](../platform-api/app/internal/employee-session/route.ts)は社員用Cookieを照合し、有効なら `viewer` に `companyId`、`employeeId`、`isCompanyAdmin` を返す。 |
+| ボードAPI | `task-board-api` に[ログイン中の社員を取得する関数](../task-board-api/platform/get-current-employee.ts)と[所属検索](../task-board-api/teams/list-teams-for-employee.ts)がある。これらを呼ぶチーム一覧・詳細・ボード取得の公開APIは未実装。 |
+| Nginx | [現在の転送設定](../docker/nginx/default.conf)では `/api/auth/` が共通基盤に届く。ブラウザから直接 `/api/teams` を呼ぶと現時点では404になる。 |
+| 開発環境 | pnpmで依存関係を管理し、3アプリでGitの除外設定とTypeScriptの `strict` 設定を共通化した。DB接続には共通の [db-client](../packages/db-client/src/index.ts) を使う。 |
 
-テストには実行条件 `RUN_DB_TESTS=1`、接続先の確認（`PGHOST=test-db`・`PGDATABASE=task_board_test`）、社員2人とチーム3つの変数まで書いた。DBへの登録・検索・結果の比較はこれから。既存の[共通基盤側のテスト](../platform-api/platform/teams/list-teams-for-employee.integration.test.ts)は旧APIを対象にしている。
+## 所属検索のテスト結果
 
-1. 次の編集はテストデータの登録。テスト用DBで運営者、会社、社員・チーム、所属の順に登録する。会社は登録した運営者のIDを参照する。データ準備にはテスト用の書き込み接続を使い、検索はボードAPIの読み取り用ユーザー `task_board_api` で行う。
-2. 社員Aの会社IDと社員IDを `listTeamsForEmployee({ companyId, employeeId })` に渡す。開発チームのID・名前・役割だけが返ることを確認する。後片付けはテストが失敗した場合も行う。他社の会社IDを渡した場合と、チーム詳細の所属判定も確認する。
-3. テスト用DBで所属のテストが実際に実行され、成功した件数を記録する。`RUN_DB_TESTS` を省いた実行ではこのテストはスキップされる。
+2026-12-14、[ボードAPIの結合テスト](../task-board-api/teams/list-teams-for-employee.integration.test.ts)が **1件成功（確認項目7つ）**。テスト用DBで運営者1人、会社1社、社員2人、チーム3件、所属3件を登録し、終了後に5テーブルすべて残り0件を確認した。
 
-## 現在地とその先
-
-最初のリリースは通常社員の「ログイン → チーム選択 → ボード」を優先する。初期データはテスト用に用意し、SaaS運営者画面は後で作る。
-
-| 部分 | 現在のコード |
+| 検索関数 | 確認した内容 |
 | --- | --- |
-| 共通基盤 | `platform-api` が会社・社員・ログイン・セッションを担当する。[内部API](../platform-api/app/internal/employee-session/route.ts)からボードへ会社ID・社員ID・会社管理者かどうかを返す。 |
-| ボードAPI | `task-board-api` がチーム・所属・チケットを担当する。[社員照合](../task-board-api/platform/get-current-employee.ts)とチーム検索はある。公開するチーム一覧・ボードのルートへの接続はこれから。 |
-| 画面 | ログイン、チーム一覧、3列のボードがある。[ボード画面](../frontend/app/teams/%5BteamId%5D/board/page.tsx)は既存の共通基盤側APIからチーム名を取得し、カードには `SAMPLE_TICKETS` を表示する。 |
-| DB・起動 | DB接続は共通の [db-client](../packages/db-client/src/index.ts) を使う。テーブル定義は担当API配下、マイグレーションは両API分をまとめて管理する。[初回セットアップと起動手順](../README.md#開発環境の起動)を参照。 |
+| `listTeamsForEmployee`（2項目） | 社員Aには開発チームがリーダーとして1件だけ返る。会社IDだけを別の値にすると空配列が返る。 |
+| `findTeamForEmployee`（5項目） | 開発チームは情報と役割が返る。脱退済みの営業チーム、社員Bだけが所属する経理チーム、未登録のチームID、会社IDの不一致は各々 `null` が返る。 |
 
-所属テストの後は、チケットテーブルとテスト用カードを用意し、ボードAPIで本人の所属を確認してチケットを返す。新しい経路を確認して画面とNginxを切り替えたら、旧APIを撤去する。次の達成目標は、ブラウザで選んだチームのカードがDBから3列に表示されること。
+今回確認した範囲はDB検索まで。会社IDの不一致には新しいUUIDを使った。別会社の実データを用意した検証と、[HTTP応答の確認](basic-design.md#チーム一覧とボードを開く順番)は今後行う。ボードを開くときは先に本人確認を行い、未認証なら401、認証後に未所属・他社・対象なしなら404、照合や取得の障害なら503を返す設計。
+
+### テストを再実行する前に
+
+- [Composeの設定](../compose.yaml)で `test-db` は `test` プロファイルの一時DB。停止するとデータと権限が消える。再起動後は `test-db` の `task_board_test` にマイグレーションを適用し、検索用ユーザーの権限も設定し直す。
+- 実行時は `RUN_DB_TESTS=1`（省略するとスキップ）、`PGHOST=test-db`、`PGDATABASE=task_board_test` を指定する。検索は `PGUSER=task_board_api` と `PGPASSWORD`、登録・削除は `test_app` と `TEST_SETUP_PASSWORD` を使う。
+- 上記を渡した `task-board-api` コンテナ内で `pnpm run test teams/list-teams-for-employee.integration.test.ts --reporter=verbose` を実行する。共通基盤側にも同名の旧テストがあるので実行先を確認する。
 
 ## 設計を調べるとき
 
