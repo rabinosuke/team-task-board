@@ -1,5 +1,35 @@
+# Macとローカル作業用のファイル
 .DS_Store
 /frontend/AGENTS.md
 /platform-api/AGENTS.md
 /task-board-api/AGENTS.md
-/.env
+
+# パッケージ管理
+node_modules/
+.pnp
+.pnp.*
+**/.yarn/*
+!**/.yarn/patches/
+!**/.yarn/plugins/
+!**/.yarn/releases/
+!**/.yarn/versions/
+
+# ビルドとテストで生成されるファイル
+.next/
+out/
+build/
+coverage/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+
+# 環境設定と鍵。開発者に配る設定例だけGitに含める
+.env*
+!/.env.example
+*.pem
+
+# パッケージ管理ツールのログ
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
