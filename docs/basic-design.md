@@ -27,6 +27,16 @@
 
 セッション照合は共通基盤、所属・操作権限の判定はボードAPI、エラー時の画面遷移と表示名はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
 
+### 各API内で共有する処理
+
+| 利用する場面 | 呼び出す処理 | 担当範囲 |
+| --- | --- | --- |
+| 共通基盤でセッションを発行・照合する | [session-token.ts](../platform-api/platform/auth/session-token.ts) | 乱数の生成、Cookieの文字種・長さの検査、照合用ハッシュの計算。期限と失効はDB照合時に確認する |
+| ボードAPIでチームを指定して情報を読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | ログイン、ID形式、所属の順に確認し、成功時だけ個別の検索処理を呼ぶ。応答は成功時もエラー時もキャッシュしない |
+| チーム・チケットのSQLを組み立てる | [activeMembershipCondition](../task-board-api/teams/active-membership.ts) | 会社IDと社員IDが一致し、脱退日時が空であること。チーム検索のWHEREとチケット検索のJOINの両方で使う |
+
+チケット検索では、直前に所属を確認した場合も検索時点で所属条件を適用する。チームの変更やチケットの更新には、操作ごとの権限確認も必要になる。
+
 ### 本番DBの配置とバックアップ
 
 本番はアプリを動かすサーバーからPostgreSQLを切り出し、DB専用サーバー1台で運用する。`platform-api` と `task-board-api` は同じデータベースに接続する。テーブル定義ファイルの配置は[DB設計書のテーブル一覧](./db-design.md#テーブル一覧)に従う。
