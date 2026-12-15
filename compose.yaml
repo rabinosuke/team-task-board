@@ -9,6 +9,25 @@ x-app-build: &app-build
 x-app-volumes: &app-volumes
   - ".:/workspace"
 
+# DB初期化とマイグレーションで、同じ接続先・管理ユーザーを使う。
+x-dev-db: &dev-db
+  POSTGRES_DB: ${POSTGRES_DB:-}
+  POSTGRES_USER: ${POSTGRES_USER:-}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+
+x-test-db: &test-db
+  POSTGRES_DB: task_board_test
+  POSTGRES_USER: test_admin
+  POSTGRES_PASSWORD: test_admin_password
+
+# platform-api のビルド済みイメージを再利用し、Drizzleだけを実行する。
+x-migration: &migration
+  image: &platform-image team-task-board-platform-api
+  pull_policy: never
+  working_dir: /workspace/platform-api
+  volumes: *app-volumes
+  command: ["pnpm", "exec", "drizzle-kit", "migrate"]
+
 # Composeで動かすサービスの一覧。
 services:
   # フロントエンド用のサービス名。コマンドで指定する名前も frontend。
@@ -30,7 +49,7 @@ services:
 
   # ログインとセッションを担当する共通基盤API。
   platform-api:
-    image: team-task-board-platform-api
+    image: *platform-image
     build: *app-build
     # API用のコマンドを実行するコンテナ内の場所。
     working_dir: /workspace/platform-api
@@ -46,7 +65,8 @@ services:
       PGUSER: ${POSTGRES_APP_USER:-}
       PGPASSWORD: ${POSTGRES_APP_PASSWORD:-}
     volumes: *app-volumes
-    # チケット・承認・ボードを担当するAPI。
+
+  # チケット・承認・ボードを担当するAPI。
   task-board-api:
     # ビルドして作るDockerイメージの名前。
     image: team-task-board-api
@@ -64,7 +84,7 @@ services:
         condition: service_healthy
     environment:
       PLATFORM_API_ORIGIN: "http://platform-api:3000"
-      # 現在のボード検索に必要なチーム・所属の2表を読める専用ユーザー。
+      # チーム・所属・チケットを検索できるボード専用ユーザー。
       PGHOST: db
       PGDATABASE: ${POSTGRES_DB:-}
       PGUSER: task_board_api
@@ -76,11 +96,10 @@ services:
   db:
     image: postgres:18
     environment:
-      - POSTGRES_DB
-      - POSTGRES_USER
-      - POSTGRES_PASSWORD
-      - POSTGRES_APP_USER
-      - POSTGRES_APP_PASSWORD
+      <<: *dev-db
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
+      POSTGRES_BOARD_PASSWORD: ${POSTGRES_BOARD_PASSWORD:-}
     volumes:
       - "postgres_data:/var/lib/postgresql"
       - "./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro"
@@ -90,20 +109,22 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
-    # チームの権限テストに使うPostgreSQL。
+
+  # 結合テストに使うPostgreSQL。
   test-db:
     image: postgres:18
     profiles: ["test"]
     environment:
-      POSTGRES_DB: task_board_test
-      POSTGRES_USER: test_admin
-      POSTGRES_PASSWORD: test_admin_password
+      <<: *test-db
       POSTGRES_APP_USER: test_app
       POSTGRES_APP_PASSWORD: test_app_password
+      POSTGRES_BOARD_PASSWORD: test_board_password
+      TEST_SETUP_PASSWORD: test_setup_password
 
-    # 普段のDBと同じ初期化SQLで、アプリ用のDBユーザーを作る。
+    # API用ユーザーに加え、結合テストの登録・後片付け専用ユーザーを作る。
     volumes:
       - "./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro"
+      - "./docker/postgres/init-test-setup.sql:/docker-entrypoint-initdb.d/02-init-test-setup.sql:ro"
 
     # テストデータは一時領域に置き、コンテナを停止すると消える。
     tmpfs:
@@ -115,6 +136,27 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+  # 普段の up では起動しない。対象のDBが接続可能になるまで待って反映する。
+  migrate:
+    <<: *migration
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *dev-db
+      PGHOST: db
+
+  migrate-test:
+    <<: *migration
+    profiles: ["test"]
+    depends_on:
+      test-db:
+        condition: service_healthy
+    environment:
+      <<: *test-db
+      PGHOST: test-db
 
   # ブラウザからの入口。画面と認証APIを同じURLで使えるようにする。
   nginx:

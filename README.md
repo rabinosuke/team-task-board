@@ -30,19 +30,11 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
    docker compose run --rm --no-deps -w /workspace frontend pnpm install --frozen-lockfile
    ```
 
-4. 開発用DBにマイグレーションを適用して、アプリが使うテーブルを作成します。DBはこのコマンドで起動し、接続できる状態になってからマイグレーションが始まります。
+4. 開発用DBを準備します。Dockerが空のDBを初期化するときにAPI用のDBユーザーを作ります。Drizzleがテーブルと権限をまとめて反映します。既存の開発DBを初めてこの方式に切り替える場合は、先に[旧環境からの移行](#旧環境からの移行)を確認してください。
 
    ```bash
-   docker compose run --rm --env-from-file .env platform-api pnpm exec drizzle-kit migrate
+   docker compose run --rm migrate
    ```
-
-5. チーム・所属の2表ができたら、ボードAPI用のDBユーザーを用意します。既存の開発DBにも同じ手順が使えます。既存の `.env` を使う場合は、先に `POSTGRES_BOARD_PASSWORD` を追加してください。
-
-   ```bash
-   docker compose run --rm --no-deps -T --env-from-file .env db sh < docker/postgres/setup-board-role.sh
-   ```
-
-   ボードAPIは `task_board_api` で接続します。このユーザーには、現在のチーム検索で使う `teams` と `team_memberships` の読み取り権限を付与します。再実行しても作成済みユーザーのパスワードは維持されます。
 
 初回セットアップが終わったら、次の「普段の起動」に進みます。
 
@@ -62,6 +54,49 @@ docker compose up -d
 docker compose stop
 ```
 
-### PostgreSQL
+## DBの変更を反映する
 
-`platform-api` は、ComposeがPostgreSQLの起動を確認した後、Docker内の `db:5432` に接続します。`postgres_data` はDBの保存領域です。初回起動時に `docker/postgres/init-app-role.sql` がAPI用のDBユーザーを作成します。
+プロジェクト直下で、対象のDBに対応するコマンドを実行します。DBが停止中なら自動で起動し、接続できるまで待ちます。どちらも `platform-api` のビルド済みイメージで `pnpm exec drizzle-kit migrate` を実行し、未適用のSQLだけを順番に反映します。
+
+| 対象 | 実行するコマンド | データの保存先 |
+| --- | --- | --- |
+| 開発用 `db` | `docker compose run --rm migrate` | `postgres_data` に保持 |
+| テスト用 `test-db` | `docker compose run --rm migrate-test` | メモリ上。停止すると消えるため、次のテスト前に再実行 |
+
+[初期化SQL](docker/postgres/init-app-role.sql) がログインユーザーを作り、[権限のマイグレーション](platform-api/drizzle/0004_api_table_permissions.sql) が各APIに許可する操作を決めます。通常の `docker compose up -d` ではマイグレーションを実行しません。
+
+### テーブルや権限を追加するとき
+
+1. テーブル定義を編集し、`docker compose run --rm --no-deps platform-api pnpm exec drizzle-kit generate --name=変更名` でSQLを生成します。
+2. 新しいテーブルに必要な権限は開発者が指定します。未適用のSQLでテーブル作成後に `GRANT` を記述するか、`docker compose run --rm --no-deps platform-api pnpm exec drizzle-kit generate --custom --name=変更名` で権限用のSQLを追加してください。適用済みの変更を修正する場合は新しいSQLに `GRANT` や `REVOKE` を書きます。
+3. [権限の期待値](platform-api/db/api-permissions.integration.test.ts)を更新し、対象DBで上のコマンドを実行します。テーブルと権限のSQL、Drizzleの `meta` を合わせてGitで管理します。パスワードはSQLに書きません。
+
+### 旧環境からの移行
+
+旧方式で作成した開発用ボリュームには、初期化SQLが自動で再実行されません。`0004` の適用前に一度だけ、元の `.env` のユーザー名・パスワードを維持し、`POSTGRES_BOARD_PASSWORD` が設定済みであることを確認して実行します。既存ユーザーのパスワードは変更しません。
+
+```bash
+docker compose up -d --wait db
+docker compose exec -T db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/01-app-role.sql'
+docker compose run --rm migrate
+```
+
+開発用ボリュームの削除やテーブルの作り直しは不要です。旧テスト用DBは一時保存です。コンテナの再作成時に内容が消えるため、残したいテストデータがある場合は先に退避してください。
+
+### DB結合テスト
+
+プロジェクト直下でテスト用DBを準備し、各APIのテストを実行します。以下の固定の接続情報はローカルの一時DB専用です。テストデータの登録と削除には `test_setup` を使い、検索・認証では実際のAPI用ユーザーを使います。
+
+```bash
+docker compose run --rm migrate-test
+
+docker compose run --rm --no-deps -T \
+  -e RUN_DB_TESTS=1 -e PGHOST=test-db -e PGDATABASE=task_board_test \
+  -e PGUSER=test_app -e PGPASSWORD=test_app_password \
+  -e TEST_SETUP_PASSWORD=test_setup_password platform-api pnpm run test
+
+docker compose run --rm --no-deps -T \
+  -e RUN_DB_TESTS=1 -e PGHOST=test-db -e PGDATABASE=task_board_test \
+  -e PGUSER=task_board_api -e PGPASSWORD=test_board_password \
+  -e TEST_SETUP_PASSWORD=test_setup_password task-board-api pnpm run test
+```

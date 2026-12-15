@@ -22,6 +22,20 @@
       "when": 1796605282081,
       "tag": "0002_add_teams_and_memberships",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797326237457,
+      "tag": "0003_add_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797333978006,
+      "tag": "0004_api_table_permissions",
+      "breakpoints": true
     }
   ]
 }

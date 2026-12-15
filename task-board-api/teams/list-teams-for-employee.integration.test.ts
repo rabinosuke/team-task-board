@@ -2,11 +2,8 @@
 import { expect, test } from "vitest";
 // テストを実行するたびに、会社・社員・チーム用の新しいIDを作る。
 import { randomUUID } from "node:crypto";
-// PostgreSQLに接続するための Client クラスを読み込む。
-import { Client } from "pg";
-// その接続を使って insert(...).values(...) と書けるようにする関数を読み込む。
-import { drizzle } from "drizzle-orm/node-postgres";
-// テスト用の運営者・会社・社員を登録するテーブル。
+// テストデータ用の接続は、ボードAPIの読み取り用接続から分ける。
+import { openTestSetupDb } from "@team-task-board/db-client/testing";
 import { operators, companies, employees } from "../../platform-api/db/schema/accounts";
 
 // テスト用のチームと「どの社員がどのチームに所属するか」を登録するテーブル。
@@ -17,25 +14,18 @@ import {
   listTeamsForEmployee, // 社員が現在所属しているチーム一覧を取得する。
   findTeamForEmployee,  // 指定したチームに社員が現在所属しているか確認する。
 } from "./list-teams-for-employee";
-// RUN_DB_TESTS が "1" のときだけ、この関数で定義したテストを実行する。
 // 削除対象を指定するための条件を作る関数。
 import { eq } from "drizzle-orm";
 
 // チーム検索で使用したDB接続プールを終了する共通関数。
 import { closeDb } from "@team-task-board/db-client";
 
+// RUN_DB_TESTS が "1" のときだけ、この関数で定義したテストを実行する。
 const dbTest = test.skipIf(process.env.RUN_DB_TESTS !== "1");
 
 dbTest("本人が現在所属しているチームだけを返す", async () => {
   // 検索結果のチェックを1回も実行しなかったら、このテストを失敗にする。
   expect.hasAssertions();
-  // 開発用DBにテストデータを書き込まないよう、接続先を確認する。
-  if (
-    process.env.PGHOST !== "test-db" ||
-    process.env.PGDATABASE !== "task_board_test"
-  ) {
-    throw new Error("所属テストの接続先には test-db の task_board_test を指定してください。");
-  }
 
   // 社員2人とチーム3つは、すべて同じ会社に所属する。
   const companyId = randomUUID();
@@ -75,27 +65,10 @@ dbTest("本人が現在所属しているチームだけを返す", async () => 
   const developmentTeam = { id: randomUUID(), companyId, name: "開発チーム" };
   const salesTeam = { id: randomUUID(), companyId, name: "営業チーム" };
   const accountingTeam = { id: randomUUID(), companyId, name: "経理チーム" };
-  // テスト実行時に渡す、データ登録用ユーザーのパスワードを読む。
-  const setupPassword = process.env.TEST_SETUP_PASSWORD;
-  if (!setupPassword) {
-    throw new Error("テスト実行時に TEST_SETUP_PASSWORD を指定してください。");
-  }
 
-  // 上で確認済みのテスト用DBに、test_app として接続する準備をする。
-  const setupClient = new Client({
-    host: process.env.PGHOST,
-    database: process.env.PGDATABASE,
-    user: "test_app",
-    password: setupPassword,
-  });
-
-  // ここで初めてPostgreSQLに接続し、接続が完了するまで待つ。
-  await setupClient.connect();
-
+  // 接続先と検索用ユーザーを確認し、登録・削除用の接続を開く。
+  const setupDb = await openTestSetupDb("task_board_api");
   try {
-    // この接続で insert などを実行できるようにする。
-    const setupDb = drizzle({ client: setupClient });
-
     // 運営者と会社の登録をまとめる。途中で失敗したら両方とも取り消す。
     await setupDb.transaction(async (tx) => {
       // 先に、会社を登録した運営者を1人保存する。
@@ -103,7 +76,7 @@ dbTest("本人が現在所属しているチームだけを返す", async () => 
 
       // 次に、その運営者のIDを持つ会社を1社保存する。
       await tx.insert(companies).values(company);
-            // 社員マスタに社員Aと社員Bをまとめて登録する。
+      // 社員マスタに社員Aと社員Bをまとめて登録する。
       await tx.insert(employees).values([
         employeeA,
         employeeB,
@@ -115,7 +88,7 @@ dbTest("本人が現在所属しているチームだけを返す", async () => 
         salesTeam,
         accountingTeam,
       ]);
-            // 社員とチームの所属関係を3件登録する。
+      // 社員とチームの所属関係を3件登録する。
       await tx.insert(teamMemberships).values([
         {
           // 社員Aは開発チームのリーダーとして所属中。
@@ -142,7 +115,7 @@ dbTest("本人が現在所属しているチームだけを返す", async () => 
         },
       ]);
     });
-        try {
+    try {
       // 社員Aの所属チームを検索する。
       const result = await listTeamsForEmployee({
         companyId,
@@ -259,6 +232,6 @@ dbTest("本人が現在所属しているチームだけを返す", async () => 
     }
   } finally {
     // テストデータ登録用の接続と検索用の接続プールを閉じる。
-    await Promise.all([setupClient.end(), closeDb()]);
+    await Promise.all([setupDb.$client.end(), closeDb()]);
   }
 });
