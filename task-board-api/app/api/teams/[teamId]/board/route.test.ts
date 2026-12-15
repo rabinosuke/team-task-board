@@ -1,0 +1,123 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { findTeamForEmployee } from "../../../../../teams/list-teams-for-employee";
+import { listTicketsForBoard } from "../../../../../tickets/list-tickets-for-board";
+import { GET } from "./route";
+
+// 認証APIとのHTTP通信とDB検索だけを置き換える。Cookieの読取と応答判定は実物を使う。
+vi.mock("../../../../../teams/list-teams-for-employee", () => ({
+  findTeamForEmployee: vi.fn(),
+}));
+vi.mock("../../../../../tickets/list-tickets-for-board", () => ({
+  listTicketsForBoard: vi.fn(),
+}));
+
+const viewer = {
+  companyId: "f710ebdd-b20f-49df-a319-2740d682584d",
+  employeeId: "73222091-d3a8-44b0-8eb8-81891111e90a",
+  isCompanyAdmin: false,
+};
+const team = {
+  teamId: "047b09c4-7d97-43e0-80b9-7ca2217eb08a",
+  name: "開発",
+  role: "member",
+} as const;
+const sessionApi = vi.fn();
+
+beforeEach(() => {
+  vi.stubEnv("PLATFORM_API_ORIGIN", "http://platform-api:3000");
+  vi.stubGlobal("fetch", sessionApi);
+  sessionApi.mockResolvedValue(Response.json({ viewer }));
+  vi.mocked(findTeamForEmployee).mockResolvedValue(team);
+  vi.mocked(listTicketsForBoard).mockResolvedValue([]);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+async function openBoard(teamId: string = team.teamId, cookie = "task_board_employee_session=sample") {
+  const request = new NextRequest(`http://board/api/teams/${teamId}/board`, {
+    headers: { Cookie: cookie },
+  });
+  const response = await GET(request, { params: Promise.resolve({ teamId }) });
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  return response;
+}
+
+test("CookieなしならチームIDの形式より先に401を返す", async () => {
+  const response = await openBoard("invalid", "other=abc");
+  expect(response.status).toBe(401);
+  expect(sessionApi).not.toHaveBeenCalled();
+  expect(findTeamForEmployee).not.toHaveBeenCalled();
+  expect(listTicketsForBoard).not.toHaveBeenCalled();
+});
+
+test("期限切れでもチーム検索をせず401を返す", async () => {
+  sessionApi.mockResolvedValue(new Response(null, { status: 401 }));
+  expect((await openBoard("invalid")).status).toBe(401);
+  expect(findTeamForEmployee).not.toHaveBeenCalled();
+  expect(listTicketsForBoard).not.toHaveBeenCalled();
+});
+
+test("ログイン後にチームIDの形式が不正ならDBを検索せず404を返す", async () => {
+  expect((await openBoard("invalid")).status).toBe(404);
+  expect(findTeamForEmployee).not.toHaveBeenCalled();
+  expect(listTicketsForBoard).not.toHaveBeenCalled();
+});
+
+test("所属を確認できない場合はチケットを取得せず404を返す", async () => {
+  vi.mocked(findTeamForEmployee).mockResolvedValue(null);
+  expect((await openBoard()).status).toBe(404);
+  expect(listTicketsForBoard).not.toHaveBeenCalled();
+});
+
+test("社員用Cookieだけを転送し、所属確認済みのチームとカードを一緒に返す", async () => {
+  const ticket = {
+    id: "80eea050-793d-4d31-a367-5ff0769b9667",
+    title: "画面を確認する",
+    workStatus: "in_progress",
+    assigneeEmployeeId: viewer.employeeId,
+    dueDate: null,
+  } as const;
+  vi.mocked(listTicketsForBoard).mockResolvedValue([ticket]);
+
+  const response = await openBoard(team.teamId, "other=abc; task_board_employee_session=sample");
+  expect(sessionApi).toHaveBeenCalledWith(
+    new URL("http://platform-api:3000/internal/employee-session"),
+    expect.objectContaining({ headers: { Cookie: "task_board_employee_session=sample" } }),
+  );
+  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId);
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ team, tickets: [ticket] });
+});
+
+test("所属中でカードが0件なら200と空配列を返す", async () => {
+  const response = await openBoard();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ team, tickets: [] });
+});
+
+test("基盤APIの応答形式が不正なら503。DBには問い合わせない", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  sessionApi.mockResolvedValue(Response.json({ viewer: {} }));
+  expect((await openBoard()).status).toBe(503);
+  expect(findTeamForEmployee).not.toHaveBeenCalled();
+});
+
+test("基盤APIが応答しない場合は503を返す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  sessionApi.mockRejectedValue(new Error("timeout"));
+  expect((await openBoard()).status).toBe(503);
+  expect(findTeamForEmployee).not.toHaveBeenCalled();
+});
+
+test("チケット検索中のDB障害では503を返す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(listTicketsForBoard).mockRejectedValue(new Error("DB unavailable"));
+  expect((await openBoard()).status).toBe(503);
+});
