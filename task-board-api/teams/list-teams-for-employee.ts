@@ -1,8 +1,9 @@
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import type { TeamSummary } from "@team-task-board/contracts/teams";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import { teamMemberships, teams } from "../db/schema/teams";
+import { activeMembershipCondition } from "./active-membership";
 
 // 一覧と詳細で共通して使う、現在の所属チームの検索。
 function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: string) {
@@ -24,10 +25,7 @@ function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: strin
     )
     .where(
       and(
-        // ログイン中の社員と同じ会社で、本人が現在も所属していること。
-        eq(teamMemberships.companyId, employee.companyId),
-        eq(teamMemberships.employeeId, employee.employeeId),
-        isNull(teamMemberships.leftAt),
+        activeMembershipCondition(employee),
 
         // 詳細を開くときだけ、指定されたチームに絞る。
         teamId === undefined ? undefined : eq(teams.id, teamId),

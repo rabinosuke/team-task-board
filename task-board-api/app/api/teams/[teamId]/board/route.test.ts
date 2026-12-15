@@ -121,3 +121,22 @@ test("チケット検索中のDB障害では503を返す", async () => {
   vi.mocked(listTicketsForBoard).mockRejectedValue(new Error("DB unavailable"));
   expect((await openBoard()).status).toBe(503);
 });
+
+test("所属確認でDB障害が発生した場合は503を返し、チケットは検索しない", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(findTeamForEmployee).mockRejectedValue(new Error("DB unavailable"));
+
+  const response = await openBoard();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    message: "現在ボードを取得できません。時間をおいて再度お試しください。",
+  });
+  expect(listTicketsForBoard).not.toHaveBeenCalled();
+});
+
+test("URLの大文字UUIDは所属確認で取得したチームのIDに揃えて検索する", async () => {
+  const response = await openBoard(team.teamId.toUpperCase());
+  expect(response.status).toBe(200);
+  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId.toUpperCase());
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId);
+});

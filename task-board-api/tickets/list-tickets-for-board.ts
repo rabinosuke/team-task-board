@@ -15,6 +15,7 @@ import { getDb } from "@team-task-board/db-client";
 
 // ログイン中の社員が現在もチームに所属しているか確認する。
 import { teamMemberships } from "../db/schema/teams";
+import { activeMembershipCondition } from "../teams/active-membership";
 
 // チケットテーブルの定義を読み込む。
 import { tickets } from "../db/schema/tickets";
@@ -52,14 +53,8 @@ export async function listTicketsForBoard(
         // チケットと所属テーブルのチームIDが一致する。
         eq(teamMemberships.teamId, tickets.teamId),
 
-        // ログイン社員の会社IDと一致する。
-        eq(teamMemberships.companyId, employee.companyId),
-
-        // ログイン社員の社員IDと一致する。
-        eq(teamMemberships.employeeId, employee.employeeId),
-
-        // 脱退日時がNULL。現在も所属している社員に限定する。
-        isNull(teamMemberships.leftAt),
+        // チケットの検索時点でも、同じ会社の本人が所属中であることを確認する。
+        activeMembershipCondition(employee),
       ),
     )
 
