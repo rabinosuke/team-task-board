@@ -1,3 +1,4 @@
+import { TEAM_ROLES } from "@team-task-board/contracts/teams";
 import {
   boolean,
   foreignKey,
@@ -68,10 +69,7 @@ export const teams = pgTable(
 );
 
 // チーム内での社員の役割。
-export const teamMembershipRole = pgEnum("team_membership_role", [
-  "leader",
-  "member",
-]);
+export const teamMembershipRole = pgEnum("team_membership_role", TEAM_ROLES);
 
 // チームと社員の組み合わせを1行ずつ保存する。
 export const teamMemberships = pgTable(

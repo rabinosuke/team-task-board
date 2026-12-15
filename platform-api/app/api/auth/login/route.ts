@@ -1,3 +1,4 @@
+import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
 import { NextResponse } from "next/server";
 import { authenticateEmployee } from "@/platform/auth/authenticate-employee";
 import { createEmployeeSession } from "@/platform/auth/create-employee-session";
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
   const response = NextResponse.json({ ok: true });
 
   // 社員用のCookieにトークンを入れる。
-  response.cookies.set("task_board_employee_session", token, {
+  response.cookies.set(EMPLOYEE_SESSION_COOKIE_NAME, token, {
     httpOnly: true, // ブラウザのJavaScriptから読み取れないようにする。
     secure: process.env.NODE_ENV === "production", // 本番ではHTTPSで送る。
     sameSite: "lax", // 別サイトからのリクエストでCookieが送られる条件を絞る。

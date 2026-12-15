@@ -1,36 +1,26 @@
 import type { NextRequest } from "next/server";
-// 共通基盤APIが、ログイン中の社員について返す情報。
-type CurrentEmployee = {
-  employeeId: string;      // 社員の内部ID
-  companyId: string;       // その社員が所属する会社の内部ID
-  isCompanyAdmin: boolean; // 会社管理者なら true、一般社員なら false
-};
+import {
+  EMPLOYEE_SESSION_COOKIE_NAME,
+  readCurrentEmployee,
+  type CurrentEmployee,
+} from "@team-task-board/contracts/auth";
+import { fetchWithEmployeeSession } from "@team-task-board/contracts/server";
+
 export async function getCurrentEmployee(
   request: NextRequest,
 ): Promise<CurrentEmployee | null> {
   // ボードAPIに届いたリクエストから、社員用Cookieを1つ取り出す。
-  const cookie = request.cookies.get("task_board_employee_session");
+  const cookie = request.cookies.get(EMPLOYEE_SESSION_COOKIE_NAME);
   if (!cookie?.value) {
     return null;
   }
 
-  // Composeで設定した共通基盤APIの住所を読む。
-  const origin = process.env.PLATFORM_API_ORIGIN;
-  if (!origin) {
-    throw new Error("PLATFORM_API_ORIGIN is required");
-  }
-
-  // 社員用Cookieだけを共通基盤APIに渡し、ログイン状態を照合してもらう。
-  const url = new URL("/internal/employee-session", origin);
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Cookie: `${cookie.name}=${encodeURIComponent(cookie.value)}`,
-    },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(5_000),
-  });
+  // 社員用のCookieだけを共通基盤へ送り、ログイン状態を確認する。
+  const response = await fetchWithEmployeeSession(
+    process.env.PLATFORM_API_ORIGIN,
+    "/internal/employee-session",
+    cookie.value,
+  );
 
   // セッションが期限切れ・無効なら、ログイン中の社員はいない。
   if (response.status === 401) {
@@ -42,20 +32,6 @@ export async function getCurrentEmployee(
     throw new Error(`社員セッションの照合に失敗しました (${response.status})`);
   }
 
-  // 成功すると { viewer: { employeeId, companyId, isCompanyAdmin } } が届く。
-  const body = await response.json();
-  const viewer = body?.viewer;
-  if (
-    typeof viewer?.employeeId !== "string" ||
-    typeof viewer?.companyId !== "string" ||
-    typeof viewer?.isCompanyAdmin !== "boolean"
-  ) {
-    throw new Error("社員セッションの応答形式が正しくありません");
-  }
-
-  return {
-    employeeId: viewer.employeeId,
-    companyId: viewer.companyId,
-    isCompanyAdmin: viewer.isCompanyAdmin,
-  };
+  // 成功した応答の形式を確認して、社員情報だけを取り出す。
+  return readCurrentEmployee(await response.json());
 }

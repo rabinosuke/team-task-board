@@ -1,9 +1,9 @@
+import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
+import type { TeamResponse } from "@team-task-board/contracts/teams";
+import { isUuid } from "@team-task-board/validation";
 import { NextResponse, type NextRequest } from "next/server";
 import { findActiveEmployeeSession } from "@/platform/auth/find-active-employee-session";
 import { findTeamForEmployee } from "@/platform/teams/list-teams-for-employee";
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(
   request: NextRequest,
@@ -12,7 +12,7 @@ export async function GET(
   const headers = { "Cache-Control": "no-store" };
 
   // Cookieからログイン中の社員を確認する。
-  const token = request.cookies.get("task_board_employee_session")?.value;
+  const token = request.cookies.get(EMPLOYEE_SESSION_COOKIE_NAME)?.value;
   const session = await findActiveEmployeeSession(token);
 
   if (!session) {
@@ -24,7 +24,7 @@ export async function GET(
 
   // URLの [teamId] に入った値を取り出し、UUIDの形式なら検索する。
   const { teamId } = await params;
-  const team = UUID_PATTERN.test(teamId)
+  const team = isUuid(teamId)
     ? await findTeamForEmployee(session.employeeId, teamId)
     : null;
 
@@ -36,5 +36,5 @@ export async function GET(
     );
   }
 
-  return NextResponse.json({ team }, { headers });
+  return NextResponse.json({ team } satisfies TeamResponse, { headers });
 }

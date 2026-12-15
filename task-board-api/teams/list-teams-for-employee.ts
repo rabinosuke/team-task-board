@@ -1,12 +1,8 @@
+import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
+import type { TeamSummary } from "@team-task-board/contracts/teams";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import { teamMemberships, teams } from "../db/schema/teams";
-
-// チーム検索に使う、ログイン中の社員の情報。
-type EmployeeIdentity = {
-  companyId: string;
-  employeeId: string;
-};
 
 // 一覧と詳細で共通して使う、現在の所属チームの検索。
 function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: string) {
@@ -40,7 +36,7 @@ function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: strin
 }
 
 // 一覧画面用。同名チームの並び順も一定にする。
-export async function listTeamsForEmployee(employee: EmployeeIdentity) {
+export async function listTeamsForEmployee(employee: EmployeeIdentity): Promise<TeamSummary[]> {
   return selectActiveTeamsForEmployee(employee).orderBy(
     asc(teams.name),
     asc(teams.id),
@@ -48,7 +44,10 @@ export async function listTeamsForEmployee(employee: EmployeeIdentity) {
 }
 
 // ボード画面用。本人が所属していれば1件、該当しなければ null。
-export async function findTeamForEmployee(employee: EmployeeIdentity, teamId: string) {
+export async function findTeamForEmployee(
+  employee: EmployeeIdentity,
+  teamId: string,
+): Promise<TeamSummary | null> {
   const [team] = await selectActiveTeamsForEmployee(employee, teamId).limit(1);
   return team ?? null;
 }

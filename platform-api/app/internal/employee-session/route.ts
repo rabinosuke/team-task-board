@@ -1,9 +1,10 @@
+import { EMPLOYEE_SESSION_COOKIE_NAME, type EmployeeSessionResponse } from "@team-task-board/contracts/auth";
 import { NextResponse, type NextRequest } from "next/server";
 import { findActiveEmployeeSession } from "@/platform/auth/find-active-employee-session";
 
 export async function GET(request: NextRequest) {
   // ボードAPIが転送したCookieから、社員用のセッショントークンを取り出す。
-  const token = request.cookies.get("task_board_employee_session")?.value;
+  const token = request.cookies.get(EMPLOYEE_SESSION_COOKIE_NAME)?.value;
 
   // 社員ごとのログイン状態なので、応答をキャッシュに保存させない。
   const headers = { "Cache-Control": "no-store" };
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
     }
 
     // viewer には employeeId・companyId・isCompanyAdmin が入っている。
-    return NextResponse.json({ viewer }, { status: 200, headers });
+    return NextResponse.json({ viewer } satisfies EmployeeSessionResponse, { status: 200, headers });
   } catch (error) {
     // DB障害などで確認できなかった場合は、一時エラーとして返す。
     console.error("社員セッションの照合に失敗しました。", error);
