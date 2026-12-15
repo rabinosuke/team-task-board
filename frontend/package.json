@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@team-task-board/contracts": "workspace:*",
     "next": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"

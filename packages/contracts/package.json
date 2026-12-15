@@ -1,0 +1,27 @@
+{
+  "name": "@team-task-board/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./auth": "./src/auth.ts",
+    "./teams": "./src/teams.ts",
+    "./tickets": "./src/tickets.ts",
+    "./server": {
+      "browser": null,
+      "default": "./src/server.ts"
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@team-task-board/validation": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

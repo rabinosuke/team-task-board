@@ -220,6 +220,9 @@ importers:
 
   frontend:
     dependencies:
+      '@team-task-board/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       next:
         specifier: 'catalog:'
         version: 16.5.0(@babel/core@7.29.17)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -255,6 +258,22 @@ importers:
         specifier: 'catalog:'
         version: 5.9.3
 
+  packages/contracts:
+    dependencies:
+      '@team-task-board/validation':
+        specifier: workspace:*
+        version: link:../validation
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
   packages/db-client:
     dependencies:
       drizzle-orm:
@@ -274,11 +293,29 @@ importers:
         specifier: 'catalog:'
         version: 5.9.3
 
+  packages/validation:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
   platform-api:
     dependencies:
+      '@team-task-board/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       '@team-task-board/db-client':
         specifier: workspace:*
         version: link:../packages/db-client
+      '@team-task-board/validation':
+        specifier: workspace:*
+        version: link:../packages/validation
       argon2:
         specifier: ^0.45.2
         version: 0.45.2
@@ -319,9 +356,15 @@ importers:
 
   task-board-api:
     dependencies:
+      '@team-task-board/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       '@team-task-board/db-client':
         specifier: workspace:*
         version: link:../packages/db-client
+      '@team-task-board/validation':
+        specifier: workspace:*
+        version: link:../packages/validation
       drizzle-orm:
         specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)

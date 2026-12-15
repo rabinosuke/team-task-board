@@ -9,7 +9,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@team-task-board/contracts": "workspace:*",
     "@team-task-board/db-client": "workspace:*",
+    "@team-task-board/validation": "workspace:*",
     "argon2": "^0.45.2",
     "drizzle-orm": "catalog:",
     "next": "catalog:",

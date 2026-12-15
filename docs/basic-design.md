@@ -12,6 +12,21 @@
 
 **会社とチームの違い。** 社員登録で決まるのは、その人がどの会社に属するか。会社に社員を登録しても、その社員のチーム一覧は空のまま。チームに追加した時点で、ボードAPIがそのチームの所属と役割を記録する。同じ社員がAチームではリーダー、Bチームではメンバーになれる。今後チャットを追加するときも社員のログインを使える。チャットルームの参加者と権限はチャット側で決める。
 
+### アプリをまたぐ共通部品
+
+同じ意味で複数のアプリが使う定義は、直下の `packages/` に置く。利用するアプリは `package.json` で `workspace:*` を指定し、公開された名前で読み込む。
+
+| 置き場所 | 共有する内容 |
+| --- | --- |
+| [validation](../packages/validation/src/is-uuid.ts) | 内部IDのUUID形式。ログイン画面に入力する会社コード・社員コードは対象外 |
+| [contracts/auth](../packages/contracts/src/auth.ts) | 社員用Cookieの名前と、照合後に受け渡す社員の内部ID・会社の内部ID・管理者フラグ |
+| [contracts/teams](../packages/contracts/src/teams.ts) | チームID・チーム名・役割。役割の値をDB定義とAPIで共有する |
+| [contracts/tickets](../packages/contracts/src/tickets.ts) | ボード用のチケット・応答の型と作業フェーズ。DB定義と画面の列は同じ値を使う |
+| [contracts/server](../packages/contracts/src/server.ts) | サーバー間のGETで社員用Cookieだけを転送する。応答をキャッシュせず、転送先の変更を拒否し、5秒でタイムアウトする |
+| [db-client](../packages/db-client/src/index.ts) | DB接続の生成と再利用。接続先とDBユーザーは各APIが決める |
+
+セッション照合は共通基盤、所属・操作権限の判定はボードAPI、エラー時の画面遷移と表示名はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
+
 ### 本番DBの配置とバックアップ
 
 本番はアプリを動かすサーバーからPostgreSQLを切り出し、DB専用サーバー1台で運用する。`platform-api` と `task-board-api` は同じデータベースに接続する。テーブル定義ファイルの配置は[DB設計書のテーブル一覧](./db-design.md#テーブル一覧)に従う。

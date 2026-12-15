@@ -4,6 +4,8 @@ packages:
   - platform-api
   - task-board-api
   - packages/db-client
+  - packages/validation
+  - packages/contracts
 # 複数のアプリで使うライブラリのバージョン
 allowBuilds:
   argon2: true
