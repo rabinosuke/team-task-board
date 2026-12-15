@@ -1,14 +1,13 @@
-import { randomBytes } from "node:crypto";
 import { getDb } from "@team-task-board/db-client";
 import { employeeSessions } from "@/db/schema/sessions";
-import { hashSessionToken } from "./session-token";
+import { createSessionToken, hashSessionToken } from "./session-token";
 
 // セッションの有効期間をミリ秒で指定する。暫定で8時間。
 const EMPLOYEE_SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 
 export async function createEmployeeSession(employeeId: string) {
-  // Node.js標準の機能で32バイトの乱数を作り、Cookieに入れられる文字列にする。
-  const token = randomBytes(32).toString("base64url");
+  // Cookieに入れるトークンを発行する。
+  const token = createSessionToken();
 
   // DBに保存する照合用のハッシュを作る。
   const tokenHash = hashSessionToken(token);

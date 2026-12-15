@@ -2,18 +2,18 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import { employees } from "@/db/schema/accounts"; // ① 社員マスタを読み込む
 import { employeeSessions } from "@/db/schema/sessions";
-import { hashSessionToken } from "./session-token";
+import { hashSessionToken, isSessionToken } from "./session-token";
 
 export async function findActiveEmployeeSession(token: string | undefined) {
   // Cookieにトークンがない場合や、発行時の形式と違う場合は無効。
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  if (!isSessionToken(token)) {
     return null;
   }
 
   // DBに保存したハッシュと照合するため、受け取ったトークンをハッシュ化する。
   const tokenHash = hashSessionToken(token);
 
-    // 社員を検索するタイミングで、DB操作に使うDrizzleを取得する。
+  // 社員を検索するタイミングで、DB操作に使うDrizzleを取得する。
   const db = getDb();
   const [session] = await db
     // ② 検索結果として受け取る3項目を指定する。
