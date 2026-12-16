@@ -36,6 +36,13 @@
       "when": 1797333978006,
       "tag": "0004_api_table_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797380808476,
+      "tag": "0005_grant_board_employee_names",
+      "breakpoints": true
     }
   ]
 }

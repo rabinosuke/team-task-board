@@ -45,6 +45,25 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ].sort());
   });
 
+  test("ボードAPIは社員マスタのID・会社ID・氏名だけを読み取れる", async () => {
+    // 表単位の検査では列ごとの許可が分からないため、全列の実効権限も確認する。
+    // 他の列の読み取りや、どの列への書き込みが追加されても検出する。
+    const result = await getDb().$client.query(`
+      SELECT a.attname, action
+      FROM pg_attribute a
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS action
+      WHERE a.attrelid = 'public.employees'::regclass
+        AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('task_board_api', a.attrelid, a.attnum, action)
+      ORDER BY a.attname, action
+    `);
+    expect(result.rows).toEqual([
+      { attname: "company_id", action: "SELECT" },
+      { attname: "full_name", action: "SELECT" },
+      { attname: "id", action: "SELECT" },
+    ]);
+  });
+
   test("共通基盤の権限で社員ログイン・セッション作成・照合ができる", async () => {
     const operatorId = randomUUID();
     const companyId = randomUUID();
