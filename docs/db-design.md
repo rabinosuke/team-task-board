@@ -18,7 +18,8 @@
 
 | 対象 | 共通基盤 | ボード |
 | --- | --- | --- |
-| 会社・社員 | 検索 | なし |
+| 会社 | 検索 | なし |
+| 社員 | 検索 | [担当者名の参照](#担当者名の参照)用に `id`、`company_id`、`full_name` の3列だけ検索 |
 | 社員セッション | 検索・登録 | なし |
 | 運営者 | なし | なし |
 | チーム・所属 | 検索（移行期間中のみ） | 検索 |
@@ -242,6 +243,14 @@ erDiagram
 - 申請の状態と作業フェーズの組み合わせを制約で守る。「完了」には完了日時が必要。完了以外に戻すと完了日時を空欄にし、変更履歴に移動を残す。
 - ボードへの表示は「承認不要」か「承認済み」で、アーカイブされていないチケットが対象。完了後14日を過ぎたチケットは完了済み一覧から確認できる。
 - アーカイブでは作業フェーズを保持し、日時を設定する。解除時は日時を空欄にし、元のフェーズと完了日時に応じて表示する。
+
+#### 担当者名の参照
+
+`tickets` は担当者の内部IDだけを `assignee_employee_id` に保存する。氏名は[ボードのチケット検索](../task-board-api/tickets/list-tickets-for-board.ts)で、その時点の `employees.full_name` を取得する。
+
+1. `tickets` と `team_memberships` を `team_id` で内部結合し、セッションで確認した会社ID・社員IDと一致する本人の有効な所属（`left_at IS NULL`）に限定する。
+2. `employees` を `LEFT JOIN` する。`ON` に `employees.id = tickets.assignee_employee_id` と `employees.company_id = team_memberships.company_id` の両方を指定する。未割当でもチケットを残し、[担当者名を `null` で返す](basic-design.md#ボードでの担当者名の取得)。
+3. [マイグレーション0005](../platform-api/drizzle/0005_grant_board_employee_names.sql) は `task_board_api` に結合キー2列と氏名の読み取りだけを許可する。列の権限は会社ごとの行を制限しないため、検索では上記の会社・所属条件を常に適用する。メールアドレスやパスワードハッシュの参照、社員マスタの更新は許可しない。
 
 ### 添付資料 `ticket_attachments`
 
