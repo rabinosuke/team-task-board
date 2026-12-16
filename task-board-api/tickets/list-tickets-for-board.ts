@@ -13,6 +13,9 @@ import {
 // DB接続用の共通関数。
 import { getDb } from "@team-task-board/db-client";
 
+// 共通基盤が管理している社員マスタの定義を、担当者名の参照に使う。
+import { employees } from "../../platform-api/db/schema/accounts";
+
 // ログイン中の社員が現在もチームに所属しているか確認する。
 import { teamMemberships } from "../db/schema/teams";
 import { activeMembershipCondition } from "../teams/active-membership";
@@ -40,6 +43,7 @@ export async function listTicketsForBoard(
       workStatus: tickets.workStatus,                // 作業フェーズ
       title: tickets.title,                          // タイトル
       assigneeEmployeeId: tickets.assigneeEmployeeId, // 担当者ID
+      assigneeName: employees.fullName,               // 担当者名（未割当ならNULL）
       dueDate: tickets.dueOn,                        // 作業期限
     })
 
@@ -55,6 +59,16 @@ export async function listTicketsForBoard(
 
         // チケットの検索時点でも、同じ会社の本人が所属中であることを確認する。
         activeMembershipCondition(employee),
+      ),
+    )
+
+    // LEFT JOIN：ログイン本人と同じ会社の担当者を、チケットの担当者IDで探す。
+    // 会社の条件もONに含め、担当者が未割当でもチケット自体は残す。
+    .leftJoin(
+      employees,
+      and(
+        eq(employees.companyId, teamMemberships.companyId),
+        eq(employees.id, tickets.assigneeEmployeeId),
       ),
     )
 

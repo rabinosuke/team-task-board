@@ -81,11 +81,14 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
     title: "画面を確認する",
     workStatus: "in_progress",
     assigneeEmployeeId: viewer.employeeId,
+    assigneeName: "テスト担当者",
     dueDate: null,
   } as const;
   vi.mocked(listTicketsForBoard).mockResolvedValue([ticket]);
 
   const response = await openBoard(team.teamId, "other=abc; task_board_employee_session=sample");
+  // 担当者名は検索結果に含まれる。基盤APIとの通信はセッション照合の1回だけ。
+  expect(sessionApi).toHaveBeenCalledTimes(1);
   expect(sessionApi).toHaveBeenCalledWith(
     new URL("http://platform-api:3000/internal/employee-session"),
     expect.objectContaining({ headers: { Cookie: "task_board_employee_session=sample" } }),

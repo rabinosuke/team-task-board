@@ -102,6 +102,9 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
         approvalStatus: "approved",
         workStatus: "done",
 
+        // 2件目と同じ担当者でも、どちらのチケットにも氏名を付ける。
+        assigneeEmployeeId: employeeB.id,
+
         // 20日前に作成し、13日前に完了したチケット。
         createdAt: sql`now() - interval '20 days'`,
         completedAt: sql`now() - interval '13 days'`,
@@ -235,6 +238,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       workStatus: "in_progress",
       title: "検索処理を実装する",
       assigneeEmployeeId: employeeB.id,
+      assigneeName: employeeB.fullName,
       dueDate: "2026-12-31",
     },
 
@@ -244,6 +248,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       workStatus: "todo",
       title: "画面を設計する",
       assigneeEmployeeId: null,
+      assigneeName: null,
       dueDate: null,
     },
 
@@ -252,7 +257,8 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       id: doneId,
       workStatus: "done",
       title: "仕様を確認する",
-      assigneeEmployeeId: null,
+      assigneeEmployeeId: employeeB.id,
+      assigneeName: employeeB.fullName,
       dueDate: null,
     },
   ]);
@@ -274,6 +280,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       workStatus: "todo",
       title: "見積書を作成する",
       assigneeEmployeeId: null,
+      assigneeName: null,
       dueDate: null,
     },
   ]);

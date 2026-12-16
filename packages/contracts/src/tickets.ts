@@ -10,6 +10,8 @@ export type BoardTicket = {
   workStatus: WorkStatus;
   title: string;
   assigneeEmployeeId: string | null;
+  // 未割当の場合と、同じ会社の担当者が見つからない場合はnull。
+  assigneeName: string | null;
   dueDate: string | null;
 };
 

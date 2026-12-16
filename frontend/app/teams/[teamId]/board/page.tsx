@@ -10,10 +10,7 @@ const WORK_STATUS_LABELS: Record<WorkStatus, string> = {
   done: "完了",
 };
 
-// 表示名は画面用のデータ。APIから届く担当者の内部IDと区別する。
-type BoardCard = BoardTicket & { assigneeName: string | null };
-
-const SAMPLE_TICKETS: BoardCard[] = [
+const SAMPLE_TICKETS: BoardTicket[] = [
   {
     id: "sample-1",
     workStatus: "todo",
