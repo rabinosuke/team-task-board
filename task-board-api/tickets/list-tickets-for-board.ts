@@ -2,12 +2,10 @@
 import {
   and,     // 複数の条件をすべて満たす（AND）
   desc,    // 降順に並べる。作成日時の新しい順に使用する
-  eq,      // 指定した値と一致する（=）
   gt,      // 指定した値より大きい（>）
-  inArray, // 指定した複数の値のいずれかに一致する（IN）
   isNull,  // 値がNULLであることを確認する（IS NULL）
   or,      // 複数の条件のいずれかを満たす（OR）
-  sql,     // SQLを直接記述する。14日前の日時計算に使用する
+  sql,     // 添付の有無と14日前の日時計算に使用する
 } from "drizzle-orm";
 
 // DB接続用の共通関数。
@@ -18,7 +16,7 @@ import { employees } from "../../platform-api/db/schema/accounts";
 
 // ログイン中の社員が現在もチームに所属しているか確認する。
 import { teamMemberships } from "../db/schema/teams";
-import { activeMembershipCondition } from "../teams/active-membership";
+import { ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
 
 // チケットテーブルの定義を読み込む。
 import { tickets } from "../db/schema/tickets";
@@ -36,17 +34,13 @@ export async function listTicketsForBoard(
 ): Promise<BoardTicket[]> {
   // 共通部品からDB操作用のDrizzleを取得する。
   const db = getDb();
+  const conditions = ticketQueryConditions(employee, teamId);
 
   const ticketQuery = db
 
     // SELECT：取得するカラムを指定する。
     .select({
-      id: tickets.id,                                // チケットID
-      workStatus: tickets.workStatus,                // 作業フェーズ
-      title: tickets.title,                          // タイトル
-      assigneeEmployeeId: tickets.assigneeEmployeeId, // 担当者ID
-      assigneeName: employees.fullName,               // 担当者名（未割当ならNULL）
-      dueDate: tickets.dueOn,                        // 作業期限
+      ...ticketFields,
 
       // 削除されていない添付資料が1件でもあればtrue。
       hasAttachments: sql<boolean>`EXISTS (
@@ -60,39 +54,13 @@ export async function listTicketsForBoard(
     // FROM：検索対象のテーブルを指定する。
     .from(tickets)
 
-    // INNER JOIN：チーム所属テーブルを内部結合する。
-    .innerJoin(
-      teamMemberships,
-      and(
-        // チケットと所属テーブルのチームIDが一致する。
-        eq(teamMemberships.teamId, tickets.teamId),
+    .innerJoin(teamMemberships, conditions.membership)
+    .leftJoin(employees, conditions.assignee)
 
-        // チケットの検索時点でも、同じ会社の本人が所属中であることを確認する。
-        activeMembershipCondition(employee),
-      ),
-    )
-
-    // LEFT JOIN：ログイン本人と同じ会社の担当者を、チケットの担当者IDで探す。
-    // 会社の条件もONに含め、担当者が未割当でもチケット自体は残す。
-    .leftJoin(
-      employees,
-      and(
-        eq(employees.companyId, teamMemberships.companyId),
-        eq(employees.id, tickets.assigneeEmployeeId),
-      ),
-    )
-
-    // WHERE：ボードに表示するチケットを絞り込む。
+    // ボードでは、公開済みのチケットからさらに表示対象を絞る。
     .where(
       and(
-        // 画面で選択したチームIDと一致する。
-        eq(tickets.teamId, teamId),
-
-        // 承認不要、または承認済みのチケットだけを取得する。
-        inArray(tickets.approvalStatus, [
-          "not_required",
-          "approved",
-        ]),
+        conditions.visible,
 
         // アーカイブされていないチケットだけを取得する。
         isNull(tickets.archivedAt),
