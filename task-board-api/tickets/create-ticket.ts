@@ -24,10 +24,9 @@ import {
 
 // 所属確認と権限確認に使用する関数。
 import { activeMembershipCondition } from "../teams/active-membership";
-import {
-  getTicketPermissions,
-  type TicketPermissions,
-} from "../teams/get-ticket-permissions";
+import { getTicketPermissions } from "../teams/get-ticket-permissions";
+import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
+import { ATTACHMENT_COUNT_ERROR, MAX_ATTACHMENTS } from "@team-task-board/board-contracts/attachments";
 
 // バリデーションを通過した入力情報の型。
 import type { TicketInput } from "./validate-ticket";
@@ -132,8 +131,8 @@ export async function createTicket(
     }
 
     // 5. 添付資料の件数を確認する。
-    if (input.attachments.length > 5) {
-      return fail(400, "添付資料は5件までです。");
+    if (input.attachments.length > MAX_ATTACHMENTS) {
+      return fail(400, ATTACHMENT_COUNT_ERROR);
     }
 
     // 添付ファイルの保存先を環境変数から取得する。

@@ -5,6 +5,14 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { sendCreateTicketRequest } from "./ticket-api";
 
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_LABELS,
+  MAX_ATTACHMENT_MB,
+  MAX_ATTACHMENTS,
+  checkAttachments,
+} from "@team-task-board/board-contracts/attachments";
+
 // 担当者候補の型を読み込む。
 import type { AssigneeOption } from "@team-task-board/board-contracts/tickets";
 
@@ -105,24 +113,9 @@ export default function TicketForm({
             // 選択されたファイルを配列に変換する。
             const files = Array.from(attachments.files ?? []);
 
-            // 添付資料のエラーメッセージを入れる変数。
-            let fileError = "";
-
-            // 添付件数のチェック。
-            if (files.length > 5) {
-              fileError = "添付資料は5件までです。";
-
-            // ファイルサイズのチェック。
-            } else if (files.some((file) => file.size > 10_000_000)) {
-              fileError = "1ファイルのサイズは10MB以下にしてください。";
-
-            // ファイルの拡張子のチェック。
-            } else if (files.some((file) => !/\.(pdf|png|jpe?g|txt)$/i.test(file.name))) {
-              fileError = "PDF・PNG・JPEG・TXT形式のファイルを選んでください。";
-            }
-
-            // 添付資料の入力欄にエラーメッセージを設定する。
-            attachments.setCustomValidity(fileError);
+            // APIと共通のルールで、添付件数・サイズ・ファイル名を検査する。
+            const checked = checkAttachments(files);
+            attachments.setCustomValidity(checked.ok ? "" : checked.message);
 
             // エラーがあれば該当欄に表示して処理を終了する。
             if (!form.reportValidity()) return;
@@ -228,7 +221,7 @@ export default function TicketForm({
                 name="attachments"
                 type="file"
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg,.txt"
+                accept={ATTACHMENT_ACCEPT}
                 aria-describedby="ticket-attachments-help"
                 className="mt-2 block w-full rounded border px-3 py-2 file:mr-3 file:rounded file:bg-gray-500/15 file:px-3 file:py-1"
               />
@@ -237,7 +230,7 @@ export default function TicketForm({
                 id="ticket-attachments-help"
                 className="mt-2 text-sm text-gray-500"
               >
-                PDF・PNG・JPEG・TXT（1ファイル10MB、最大5件）
+                {ATTACHMENT_LABELS}（1ファイル{MAX_ATTACHMENT_MB}MB、最大{MAX_ATTACHMENTS}件）
               </p>
             </div>
 

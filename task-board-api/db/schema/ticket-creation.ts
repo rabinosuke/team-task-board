@@ -1,4 +1,5 @@
 // SQLを直接記述するために使用する。
+import { MAX_ATTACHMENT_BYTES } from "@team-task-board/board-contracts/attachments";
 import { sql } from "drizzle-orm";
 
 // PostgreSQLのテーブルやカラムを定義する関数。
@@ -152,10 +153,10 @@ export const ticketAttachments = pgTable(
     }),
   },
   (table) => [
-    // ファイルサイズを10MB以下に制限する。
+    // 制約の上限は共有の数値定数から生成する。変更時はマイグレーションも生成する。
     check(
       "ticket_attachments_size_check",
-      sql`${table.sizeBytes} BETWEEN 0 AND 10000000`,
+      sql`${table.sizeBytes} BETWEEN 0 AND ${sql.raw(String(MAX_ATTACHMENT_BYTES))}`,
     ),
 
     // チケットごとの添付資料を検索しやすくする。

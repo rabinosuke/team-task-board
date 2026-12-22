@@ -6,10 +6,6 @@ import { activeMembershipCondition } from "./active-membership";
 // ボードAPIと画面で同じ起票権限の型を使う。
 import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
 
-// create-ticket.ts と validate-ticket.ts の
-// 既存の読み込み先を維持する。
-export type { TicketPermissions };
-
 // ログイン中の社員の起票権限を取得する。
 export async function getTicketPermissions(
   employee: EmployeeIdentity,

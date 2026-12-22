@@ -1,5 +1,9 @@
 import { isUuid } from "@team-task-board/validation";
-import type { TicketPermissions } from "../teams/get-ticket-permissions";
+import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
+import {
+  ATTACHMENT_FORMAT_ERROR,
+  checkAttachments,
+} from "@team-task-board/board-contracts/attachments";
 
 // 入力チェックが完了したチケット情報の型。
 export type TicketInput = {
@@ -90,40 +94,19 @@ export async function validateTicket(
   // 7. 添付資料をすべて取得する。
   const files = form.getAll("attachments");
 
-  // 添付件数をチェックする。
-  if (files.length > 5) {
-    return invalid("添付資料は5件までです。");
+  if (!files.every((entry) => typeof entry !== "string")) {
+    return invalid("添付資料をファイルで送信してください。");
   }
 
-  // チェックを通過した添付資料を入れる配列。
-  const attachments: TicketInput["attachments"] = [];
+  // 画面の検査を通らない送信にも、同じ上限と形式を適用する。
+  const result = checkAttachments(files);
+  if (!result.ok) return invalid(result.message);
 
-  // 添付資料を1件ずつチェックする。
-  for (const file of files) {
-
-    // ファイル名とデータの形式を確認する。
-    if (
-      typeof file === "string" ||
-      !file.name ||
-      /[\x00-\x1f/\\]/.test(file.name)
-    ) {
-      return invalid("添付資料のファイル名が正しくありません。");
+  // 拡張子が合っていても、ファイル本体が異なる場合は保存しない。
+  for (const { file, mediaType } of result.attachments) {
+    if (!(await matchesContent(file, mediaType))) {
+      return invalid(ATTACHMENT_FORMAT_ERROR);
     }
-
-    // ファイルサイズをチェックする。
-    if (file.size > 10_000_000) {
-      return invalid("1ファイルは10MB以下にしてください。");
-    }
-
-    // ファイルの種類を確認する。
-    const mediaType = await detectMediaType(file);
-
-    if (!mediaType) {
-      return invalid("PDF・PNG・JPEG・TXT形式の資料を選んでください。");
-    }
-
-    // チェックを通過したファイルを配列に追加する。
-    attachments.push({ file, mediaType });
   }
 
   // 8. DB登録に渡すデータをまとめる。
@@ -132,7 +115,7 @@ export async function validateTicket(
     description: description || null,
     dueOn: dueOn || null,
     assigneeEmployeeId: assigneeEmployeeId || null,
-    attachments,
+    attachments: result.attachments,
   };
 
   // 9. 入力チェック成功の結果を返す。
@@ -163,55 +146,27 @@ function isDate(value: string) {
   );
 }
 
-// 添付ファイルの種類を確認する関数。
-async function detectMediaType(file: File) {
-
-  // ファイルの先頭8バイトを取得する。
-  const head = Buffer.from(
-    await file.slice(0, 8).arrayBuffer(),
-  );
-
-  // PDFファイルの確認。
-  if (
-    /\.pdf$/i.test(file.name) &&
-    head.subarray(0, 5).equals(Buffer.from("%PDF-"))
-  ) {
-    return "application/pdf";
-  }
-
-  // PNGファイルの確認。
-  if (
-    /\.png$/i.test(file.name) &&
-    head.toString("hex") === "89504e470d0a1a0a"
-  ) {
-    return "image/png";
-  }
-
-  // JPEGファイルの確認。
-  if (
-    /\.jpe?g$/i.test(file.name) &&
-    head.subarray(0, 3).toString("hex") === "ffd8ff"
-  ) {
-    return "image/jpeg";
-  }
-
-  // テキストファイルの確認。
-  if (/\.txt$/i.test(file.name)) {
+// TXTはUTF-8として読めること、画像とPDFは先頭の識別情報を確認する。
+async function matchesContent(file: File, mediaType: string) {
+  if (mediaType === "text/plain") {
     const bytes = await file.arrayBuffer();
-
     try {
-      const text = new TextDecoder("utf-8", {
-        fatal: true,
-      }).decode(bytes);
-
-      if (!text.includes("\0")) {
-        return "text/plain";
-      }
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return !text.includes("\0");
     } catch {
-      return null;
+      return false;
     }
   }
 
-  // 対応していないファイル形式。
-  return null;
+  const head = Buffer.from(await file.slice(0, 8).arrayBuffer());
+  switch (mediaType) {
+    case "application/pdf":
+      return head.subarray(0, 5).equals(Buffer.from("%PDF-"));
+    case "image/png":
+      return head.toString("hex") === "89504e470d0a1a0a";
+    case "image/jpeg":
+      return head.subarray(0, 3).toString("hex") === "ffd8ff";
+    default:
+      return false;
+  }
 }
