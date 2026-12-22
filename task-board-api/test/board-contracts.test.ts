@@ -1,0 +1,171 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "vitest";
+import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
+import { readBoard } from "@team-task-board/board-contracts/tickets";
+import { buildBoardColumns } from "../tickets/build-board-columns";
+
+const team = { teamId: randomUUID(), name: "開発チーム", role: "member" };
+const permissions = { isCompanyAdmin: true, canCreateTeam: false };
+
+test("一覧は所属0件でも権限を返し、詳細と同じ役割を受け付ける", () => {
+  const leader = { ...team, role: "leader" };
+  expect(readTeam({ team })).toEqual(team);
+  for (const teams of [[], [leader, team]]) {
+    expect(readTeams({ teams, permissions })).toEqual({ teams, permissions });
+  }
+});
+
+test("役割・ID・権限の形式が不正な場合は空の一覧として扱わない", () => {
+  expect(() => readTeam({ team: { ...team, teamId: "invalid" } })).toThrow();
+  expect(() => readTeams({ teams: [{ ...team, role: "owner" }], permissions })).toThrow();
+  expect(() => readTeams({ teams: [] })).toThrow();
+  expect(() => readTeams({ teams: [], permissions: { ...permissions, canCreateTeam: 1 } })).toThrow();
+});
+
+// ボード用のチーム情報。
+const boardTeam = {
+  ...team,
+  ticketPermissions: {
+    mode: "direct",
+    canAssign: false,
+  },
+  // 割り振り権限がないため担当者候補は空。
+  assigneeOptions: [],
+} as const;
+
+// 起票権限の項目が抜けた応答は受け付けない。
+test("ボードの応答に起票権限がなければエラーになる", () => {
+  const columns = buildBoardColumns([]);
+
+  expect(() => readBoard({
+    team: { ...team, assigneeOptions: [] },
+    columns,
+  })).toThrow("起票権限");
+});
+
+// 割り振り権限がある人の応答を使って、候補そのものの形式を確認する。
+const assignableTeam = {
+  ...team,
+  ticketPermissions: { mode: "direct", canAssign: true },
+} as const;
+const candidate = { employeeId: randomUUID(), fullName: "テスト社員" };
+
+test("直接起票と割り振りができる場合は担当者候補を受け取れる", () => {
+  const board = readBoard({
+    team: { ...assignableTeam, assigneeOptions: [candidate] },
+    columns: buildBoardColumns([]),
+  });
+
+  expect(board.team.assigneeOptions).toEqual([candidate]);
+});
+
+test("担当者候補がない応答や配列以外の値を拒否する", () => {
+  const columns = buildBoardColumns([]);
+  expect(() => readBoard({ team: assignableTeam, columns })).toThrow("担当者候補");
+  expect(() => readBoard({
+    team: { ...assignableTeam, assigneeOptions: candidate },
+    columns,
+  })).toThrow("担当者候補");
+});
+
+test("2人目の社員IDや氏名の形式が不正でも拒否する", () => {
+  for (const invalid of [
+    { ...candidate, employeeId: "invalid" },
+    { ...candidate, fullName: null },
+  ]) {
+    expect(() => readBoard({
+      team: { ...assignableTeam, assigneeOptions: [candidate, invalid] },
+      columns: buildBoardColumns([]),
+    })).toThrow("担当者候補");
+  }
+});
+
+test("割り振り権限がないのに候補が入っている応答を拒否する", () => {
+  expect(() => readBoard({
+    team: { ...boardTeam, assigneeOptions: [candidate] },
+    columns: buildBoardColumns([]),
+  })).toThrow("担当者候補");
+});
+
+// ボードの列と表示順を確認する。
+test("列の表示順を決めるのはボードAPI。応答の読み取りでは並べ替えない", () => {
+
+  // 空の3列を作成し、順番を逆にする。
+  const columns = buildBoardColumns([]).reverse();
+
+  // APIから受け取った列の順番を維持できるか確認する。
+  expect(readBoard({
+    team: boardTeam,
+    columns,
+  })).toEqual({
+    team: boardTeam,
+    columns,
+  });
+
+  // columnsが存在しない場合。
+  expect(() => readBoard({
+    team: boardTeam,
+    tickets: [],
+  })).toThrow();
+
+  // 列が不足している場合。
+  expect(() => readBoard({
+    team: boardTeam,
+    columns: columns.slice(1),
+  })).toThrow();
+
+  // 同じ列が重複している場合。
+  expect(() => readBoard({
+    team: boardTeam,
+    columns: [columns[0], columns[0], columns[2]],
+  })).toThrow();
+});
+
+// チケットのデータ形式を確認する。
+test("担当者が未割当でも受け取れる。列違いや不正なカードは拒否する", () => {
+
+  // テスト用のチケットを作成する。
+  const ticket = {
+    id: randomUUID(),
+    title: "仕様確認",
+    workStatus: "todo",
+    assigneeEmployeeId: null,
+    assigneeName: null,
+    dueDate: null,
+    hasAttachments: false,
+  } as const;
+
+  // チケットをボードの列に振り分ける。
+  const columns = buildBoardColumns([ticket]);
+
+  // 正常なデータを受け取れることを確認する。
+  expect(readBoard({
+    team: boardTeam,
+    columns,
+  })).toEqual({
+    team: boardTeam,
+    columns,
+  });
+
+  // 各項目を不正な値に変更してチェックする。
+  for (const change of [
+    { id: 1 },
+    { workStatus: "done" },
+    { assigneeName: false },
+    { dueDate: 10 },
+    // 文字列の "false" は真偽値ではないため拒否する。
+    { hasAttachments: "false" },
+  ]) {
+
+    const invalid = {
+      ...columns[0],
+      tickets: [{ ...ticket, ...change }],
+    };
+
+    // 不正なチケットが含まれていればエラーになる。
+    expect(() => readBoard({
+      team: boardTeam,
+      columns: [invalid, ...columns.slice(1)],
+    })).toThrow();
+  }
+});

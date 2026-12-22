@@ -4,8 +4,13 @@ import { test } from "vitest";
 import { closeDb } from "@team-task-board/db-client";
 import { openTestSetupDb } from "@team-task-board/db-client/testing";
 import { companies, employees, operators } from "../../platform-api/db/schema/accounts";
-import { teams, teamMemberships } from "../db/schema/teams";
+import { teams, teamMemberships, teamCreationGrants } from "../db/schema/teams";
 import { tickets } from "../db/schema/tickets";
+import {
+  ticketAttachments,
+  ticketEvents,
+  teamMemberPermissions,
+} from "../db/schema/ticket-creation";
 
 // Vitestのテストごとに、データを準備・削除する専用の接続を開く。
 // 検索する関数は本番コードと同じgetDb()で、読み取り用の別接続を使う。
@@ -58,9 +63,22 @@ const boardTest = test
       await setupDb.transaction(async (tx) => {
         // 各テストで追加したチームも含めて、今回の会社のチームIDを絞り込む。
         const teamIds = tx.select({ id: teams.id }).from(teams).where(eq(teams.companyId, companyId));
+        // このテストで作ったチームのチケットだけを対象にする。
+        const ticketIds = tx
+          .select({ id: tickets.id })
+          .from(tickets)
+          .where(inArray(tickets.teamId, teamIds));
+
+        // チケットを参照する添付情報と履歴を先に削除する。
+        await tx.delete(ticketAttachments).where(inArray(ticketAttachments.ticketId, ticketIds));
+        await tx.delete(ticketEvents).where(inArray(ticketEvents.ticketId, ticketIds));
         await tx.delete(tickets).where(inArray(tickets.teamId, teamIds));
+
+        // 所属を削除する前に個別権限を削除する。
+        await tx.delete(teamMemberPermissions).where(inArray(teamMemberPermissions.teamId, teamIds));
         await tx.delete(teamMemberships).where(eq(teamMemberships.companyId, companyId));
         await tx.delete(teams).where(eq(teams.companyId, companyId));
+        await tx.delete(teamCreationGrants).where(eq(teamCreationGrants.companyId, companyId));
         await tx.delete(employees).where(eq(employees.companyId, companyId));
         await tx.delete(companies).where(eq(companies.id, companyId));
         await tx.delete(operators).where(eq(operators.id, operatorId));

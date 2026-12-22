@@ -14,16 +14,21 @@
 
 ### アプリをまたぐ共通部品
 
-同じ意味で複数のアプリが使う定義は、直下の `packages/` に置く。利用するアプリは `package.json` で `workspace:*` を指定し、公開された名前で読み込む。
+認証やDB接続など、ボード以外の機能でも同じ意味で使う部品は直下の `packages/` に置く。利用するアプリは `package.json` で `workspace:*` を指定し、公開された名前で読み込む。
 
 | 置き場所 | 共有する内容 |
 | --- | --- |
 | [validation](../packages/validation/src/is-uuid.ts) | 内部IDのUUID形式。ログイン画面に入力する会社コード・社員コードは対象外 |
 | [contracts/auth](../packages/contracts/src/auth.ts) | 社員用Cookieの名前と、照合後に受け渡す社員の内部ID・会社の内部ID・管理者フラグ |
-| [contracts/teams](../packages/contracts/src/teams.ts) | チームID・チーム名・役割。役割の値をDB定義とAPIで共有する |
-| [contracts/tickets](../packages/contracts/src/tickets.ts) | ボード用のチケット・応答の型と作業フェーズ。DB定義と画面の列は同じ値を使う |
 | [contracts/server](../packages/contracts/src/server.ts) | サーバー間のGETで、社員用Cookieだけを転送する。応答をキャッシュせず、転送先の変更を拒否し、5秒でタイムアウトする |
 | [db-client](../packages/db-client/src/index.ts) | DB接続の生成と再利用。接続先とDBユーザーは各APIが決める |
+
+ボード固有の区分と応答は [task-board-api/contracts](../task-board-api/contracts/package.json) に置く。ボードAPIとフロントが `@team-task-board/board-contracts` を通じて利用する。フロントが読み込むのは型と応答の検査だけで、DB定義や検索コードを読み込む必要はない。
+
+| 置き場所 | ボードが定義する内容 |
+| --- | --- |
+| [teams.ts](../task-board-api/contracts/teams.ts) | チームID・名前・役割の区分と、一覧・詳細・一覧画面の権限の形式 |
+| [tickets.ts](../task-board-api/contracts/tickets.ts) | 作業フェーズの区分、カード・列・ボードの応答形式。列の欠落・重複や、列とカードのフェーズの不一致を検出する |
 
 セッション照合は共通基盤、所属・操作権限の判定と担当者名の取得はボードAPI、エラー時の画面遷移とカードの表示はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
 
@@ -32,7 +37,8 @@
 | 利用する場面 | 呼び出す処理 | 担当範囲 |
 | --- | --- | --- |
 | 共通基盤でセッションを発行・照合する | [session-token.ts](../platform-api/platform/auth/session-token.ts) | 乱数の生成、Cookieの文字種・長さの検査、照合用ハッシュの計算。期限と失効はDB照合時に確認する |
-| ボードAPIでチームを指定して情報を読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | ログイン、ID形式、所属の順に確認し、成功時だけ個別の検索処理を呼ぶ。応答は成功時もエラー時もキャッシュしない |
+| ボードAPIで一覧・詳細・ボードを読む | [withEmployeeSession](../task-board-api/platform/with-employee-session.ts) | 社員セッションを照合する。未認証は401、取得障害は503。成功・失敗とも応答をキャッシュしない |
+| チームを指定して詳細・ボードを読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | 上記の本人確認後にチームIDの形式と現在の所属を確認し、閲覧可能な場合だけ検索処理を呼ぶ |
 | チーム・チケットのSQLを組み立てる | [activeMembershipCondition](../task-board-api/teams/active-membership.ts) | 会社IDと社員IDが一致し、脱退日時が空であること。チーム検索のWHEREとチケット検索のJOINの両方で使う |
 
 チケット検索では、直前に所属を確認した場合も検索時点で所属条件を適用する。チームの変更やチケットの更新には、操作ごとの権限確認も必要になる。
@@ -51,7 +57,7 @@
 | 社員のログイン状態だけを確認 | `GET /api/auth/session` | 共通基盤。既存の公開APIの応答を維持する |
 | 所属チームを一覧表示 | `GET /api/teams` | ボードAPI。本人の所属チームと、画面で使う権限を返す |
 | チーム情報を単独で取得 | `GET /api/teams/{teamId}` | ボードAPI。閲覧できる場合に `{ team }` を返す |
-| チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, tickets }` でチーム名とカードを返す |
+| チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, columns }` でチーム名・役割と列ごとのカードを返す |
 
 ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード画面をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
 
@@ -77,7 +83,9 @@
 | --- | --- | --- |
 | 1 | 共通基盤がCookieを照合する。Cookieなし・不正・期限切れ・失効済み | `401`。ボードAPIはチームを検索せず、画面はログインに戻る |
 | 2 | ボードAPIがチームIDの形式を確認し、同じ会社の対象チームに本人が現在所属しているかを調べる | 形式不正・チームなし・他社・未所属・脱退済みは同じ `404`。「チームが見つかりません」と表示する |
-| 3 | ボードAPIが表示対象のチケットと[担当者名](#ボードでの担当者名の取得)を同じSQLで取得する | `200` で `{ team, tickets }` を返す。対象が0件なら `tickets: []` |
+| 3 | ボードAPIが表示対象のチケットと[担当者名](#ボードでの担当者名の取得)を同じSQLで取得する | [列の組み立て](../task-board-api/tickets/build-board-columns.ts)を行い、`200` で `{ team, columns }` を返す |
+
+ボードAPIが `columns` を「未着手」「作業中」「完了」の順に作る。各列に `workStatus`、`label`、`tickets` を入れ、0件の列でも `tickets: []` を返す。検索結果の並び順を列内で保ち、フロントは受け取った順に列とカードを表示する。
 
 期限切れCookieと形式不正なチームIDが同時に届けば `401`。依存先の通信障害・タイムアウトやDBの一時障害で判定・取得ができなければ `503` とし、画面には再試行できる一時エラーを表示する。チーム情報の単独取得にも同じ認証・所属確認を使う。ボード画面は事前にチーム詳細やログイン状態を別途取得せず、ボードAPIの1回の回答で表示する。
 
@@ -87,7 +95,7 @@
 
 共通基盤は社員マスタを管理する。ボードAPIは社員用Cookieの照合で共通基盤に1回問い合わせる。担当者名は[チケット検索](../task-board-api/tickets/list-tickets-for-board.ts)で[社員マスタを結合](db-design.md#担当者名の参照)して取得する。担当者の人数やカードの枚数が増えても、氏名を取得するための追加通信は発生しない。
 
-ボードAPIは各カードに担当者の内部IDと氏名を付けて返す。画面はIDを担当者の絞り込みに使い、氏名をカードに表示する。
+ボードAPIは各カードに担当者の内部IDと氏名を付けて返す。画面は氏名をカードに表示する。担当者の絞り込みは今後実装する。
 
 | `assigneeEmployeeId` | `assigneeName` | カードの表示 |
 | --- | --- | --- |
@@ -97,11 +105,11 @@
 
 ### 既存実装を切り替える順序
 
-共通基盤からボードAPIにチーム処理を移す前の作業は、[基盤の修正方針と未決事項](./foundation-review.md)を参照する。Dockerの起動、DB定義・権限、API経路、切替後のテストをまとめて確認する。
+2026年12月16日に切り替えを完了した。[当初の課題](foundation-review.md)と[DBの移行](db-design.md#既存dbからの移行)を参照。
 
-1. 共通基盤に社員セッション照合の内部APIを用意する。既存のログインと発行済みCookieを引き継ぐ。
-2. 既存のチーム・所属テーブルを使い、チーム一覧・詳細の検索とテストをボードAPIへ移す。既存のチームID・所属・役割を引き継ぐ。チーム作成権限のデータ移行はDB設計書に従う。
-3. ボードAPIでセッション照合、所属判定、担当者名を含むチケット取得をつなぎ、一覧とボードの応答を検証する。画面の接続先とNginxの転送先を切り替えた後、共通基盤の旧チームAPIと、そこへ所属確認を依頼する処理を取り除く。
+1. 共通基盤で社員セッションを照合できるようにし、ボードAPIにチーム一覧・詳細・ボードの読み取りを実装した。既存のチーム・所属・役割を引き継いだ。
+2. 作成権限を専用テーブルに移し、新旧APIの結果と、Nginx・フロントからの新しい接続経路を確認した。
+3. 共通基盤の旧チームAPIを撤去した。権限データの一致を確認し、旧列と共通基盤のチーム・所属の読み取り権限を廃止した。
 
 ## 役割と権限
 

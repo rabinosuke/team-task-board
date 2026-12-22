@@ -1,5 +1,5 @@
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
-import type { TeamSummary } from "@team-task-board/contracts/teams";
+import type { TeamSummary } from "@team-task-board/board-contracts/teams";
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import { teamMemberships, teams } from "../db/schema/teams";

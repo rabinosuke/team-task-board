@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@team-task-board/board-contracts": "workspace:*",
     "@team-task-board/contracts": "workspace:*",
     "next": "catalog:",
     "react": "catalog:",

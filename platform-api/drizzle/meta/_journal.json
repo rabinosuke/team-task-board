@@ -43,6 +43,34 @@
       "when": 1797380808476,
       "tag": "0005_grant_board_employee_names",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797421329922,
+      "tag": "0006_add_team_creation_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797422196938,
+      "tag": "0007_retire_platform_teams",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797694197425,
+      "tag": "0008_add_ticket_creation",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797897803580,
+      "tag": "0009_grant_board_attachment_presence",
+      "breakpoints": true
     }
   ]
 }

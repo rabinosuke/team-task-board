@@ -1,4 +1,4 @@
-import { WORK_STATUSES } from "@team-task-board/contracts/tickets";
+import { WORK_STATUSES } from "@team-task-board/board-contracts/tickets";
 // DBに登録できる値の条件をSQLで記述するために使う。
 import { sql } from "drizzle-orm";
 

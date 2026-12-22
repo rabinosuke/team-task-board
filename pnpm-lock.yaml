@@ -220,6 +220,9 @@ importers:
 
   frontend:
     dependencies:
+      '@team-task-board/board-contracts':
+        specifier: workspace:*
+        version: link:../task-board-api/contracts
       '@team-task-board/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -356,6 +359,9 @@ importers:
 
   task-board-api:
     dependencies:
+      '@team-task-board/board-contracts':
+        specifier: workspace:*
+        version: link:contracts
       '@team-task-board/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -396,6 +402,12 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
+  task-board-api/contracts:
+    dependencies:
+      '@team-task-board/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
 
 packages:
 

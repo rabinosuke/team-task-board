@@ -24,7 +24,7 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
    docker compose build frontend platform-api task-board-api
    ```
 
-3. 3アプリ分のパッケージを、共通の `pnpm-lock.yaml` に記録されたバージョンでインストールします。`frontend` の一時コンテナを使い、プロジェクト直下に対応する `/workspace` で1回実行します。
+3. 3アプリと共通部品、ボード専用の型・応答チェックを、共通の `pnpm-lock.yaml` に記録されたバージョンでインストールします。`frontend` の一時コンテナを使い、プロジェクト直下に対応する `/workspace` で1回実行します。
 
    ```bash
    docker compose run --rm --no-deps -w /workspace frontend pnpm install --frozen-lockfile
@@ -46,7 +46,17 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
 docker compose up -d
 ```
 
-ブラウザで [社員ログイン画面](http://localhost:3000/login) を開きます。Nginxが画面へのアクセスを `frontend` に、`/api/auth/` へのアクセスを `platform-api` に転送します。
+ブラウザで [社員ログイン画面](http://localhost:3000/login) を開きます。Nginxの転送先は次の通りです。
+
+| ブラウザからのアクセス | 転送先 |
+| --- | --- |
+| `/login`、`/`、`/teams/{teamId}/board` | `frontend` |
+| `/api/auth/` 配下 | `platform-api` |
+| `/api/teams` とその配下 | `task-board-api` |
+
+チーム一覧とボードを描画するときは、フロントのNext.jsサーバーがDocker内のボードAPIに直接問い合わせます。ボードAPIは共通基盤でセッションを確認し、DBから所属とチケットを取得します。`/internal/` は外部からアクセスできません。
+
+初回セットアップでは社員やチケットを自動登録しません。ログインの確認には登録済みの社員が必要です。チケットのないチームにも「未着手」「作業中」「完了」の3列が表示されます。
 
 ### 停止
 
@@ -63,7 +73,20 @@ docker compose stop
 | 開発用 `db` | `docker compose run --rm migrate` | `postgres_data` に保持 |
 | テスト用 `test-db` | `docker compose run --rm migrate-test` | メモリ上。停止すると消えるため、次のテスト前に再実行 |
 
-[初期化SQL](docker/postgres/init-app-role.sql) がログインユーザーを作り、[権限のマイグレーション](platform-api/drizzle/0004_api_table_permissions.sql) が各APIに許可する操作を決めます。通常の `docker compose up -d` ではマイグレーションを実行しません。
+[初期化SQL](docker/postgres/init-app-role.sql) がログインユーザーを作り、[マイグレーション](platform-api/drizzle/) が各APIに許可する操作を決めます。通常の `docker compose up -d` ではマイグレーションを実行しません。
+
+### チームAPI移行前の環境を更新するとき
+
+`0005` まで適用済みの環境では、3アプリとNginxを止めてから依存関係とDBを更新し、同時に起動します。DBのボリュームはそのまま使用します。
+
+```bash
+docker compose stop nginx frontend platform-api task-board-api
+docker compose run --rm --no-deps -w /workspace frontend pnpm install --frozen-lockfile
+docker compose run --rm migrate
+docker compose up -d
+```
+
+[0006](platform-api/drizzle/0006_add_team_creation_grants.sql) でチーム作成権限を移し、[0007](platform-api/drizzle/0007_retire_platform_teams.sql) で旧列と共通基盤のチーム読み取り権限を廃止します。照合エラーが出た場合は[移行手順](docs/db-design.md#既存dbからの移行)に従って権限の差を確認してください。
 
 ### テーブルや権限を追加するとき
 

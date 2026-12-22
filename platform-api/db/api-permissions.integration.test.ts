@@ -21,8 +21,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     await Promise.all([setupDb?.$client.end(), closeDb()]);
   });
 
+    // 各APIに必要なテーブル操作権限だけが付与されているか確認する。
   test("両APIの読み書きは許可した表と操作に限られる", async () => {
-    // PostgreSQLに問い合わせ、ロールから引き継いだ権限も確認する。
+
+    // PostgreSQLから現在の権限情報を取得する。
     const result = await getDb().$client.query(`
       SELECT u.name, t.relname, action
       FROM pg_class t
@@ -31,18 +33,105 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       WHERE t.relnamespace = 'public'::regnamespace AND t.relkind = 'r'
         AND has_table_privilege(u.name, t.oid, action)
     `);
-    const actual = result.rows.map(({ name, relname, action }) => [name, relname, action]);
+
+    // 取得した権限情報を配列に変換する。
+    const actual = result.rows.map(
+      ({ name, relname, action }) => [name, relname, action],
+    );
+
+    // 実際の権限と、想定している権限が一致するか確認する。
     expect(actual.sort()).toEqual([
+
+      // 共通基盤APIの権限。
       ["test_app", "companies", "SELECT"],
       ["test_app", "employees", "SELECT"],
       ["test_app", "employee_sessions", "SELECT"],
       ["test_app", "employee_sessions", "INSERT"],
-      ["test_app", "teams", "SELECT"],
-      ["test_app", "team_memberships", "SELECT"],
+
+      // ボードAPIの既存の権限。
+      ["task_board_api", "team_creation_grants", "SELECT"],
       ["task_board_api", "teams", "SELECT"],
       ["task_board_api", "team_memberships", "SELECT"],
       ["task_board_api", "tickets", "SELECT"],
+
+      // 今回追加した起票関連の権限。
+      ["task_board_api", "team_member_permissions", "SELECT"],
+      ["task_board_api", "tickets", "INSERT"],
+      ["task_board_api", "ticket_events", "INSERT"],
+      ["task_board_api", "ticket_attachments", "INSERT"],
+
     ].sort());
+  });
+
+  // 添付資料の読み取り権限を確認する。
+  test("ボードAPIが読める添付資料の列はチケットIDと削除日時だけ", async () => {
+
+    // ボードAPIがSELECTできるカラム名を取得する。
+    const result = await getDb().$client.query(`
+      SELECT attname
+      FROM pg_attribute
+      WHERE attrelid = 'public.ticket_attachments'::regclass
+        AND attnum > 0
+        AND NOT attisdropped
+        AND has_column_privilege(
+          'task_board_api',
+          attrelid,
+          attnum,
+          'SELECT'
+        )
+      ORDER BY attname
+    `);
+
+    // 読み取れるカラムが以下の2つだけか確認する。
+    expect(result.rows).toEqual([
+      { attname: "deleted_at" },
+      { attname: "ticket_id" },
+    ]);
+  });
+  // チームテーブルの更新権限を確認する。
+  test("ボードAPIで更新できるチームの列は採番用の列だけ", async () => {
+
+    // 更新権限が付与されているカラムを取得する。
+    const result = await getDb().$client.query(`
+      SELECT attname
+      FROM pg_attribute
+      WHERE attrelid = 'public.teams'::regclass
+        AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege(
+          'task_board_api',
+          attrelid,
+          attnum,
+          'UPDATE'
+        )
+    `);
+
+    // last_ticket_noだけ更新できることを確認する。
+    expect(result.rows).toEqual([
+      { attname: "last_ticket_no" },
+    ]);
+  });
+
+  // 共通基盤APIからボード関連の情報を取得できないことを確認する。
+  test("共通基盤はボードのテーブルを列単位でも読み取れない", async () => {
+
+    const result = await getDb().$client.query(`
+      SELECT t.relname
+      FROM pg_class t
+      WHERE t.relnamespace = 'public'::regnamespace
+        AND t.relname IN (
+          'teams',
+          'team_memberships',
+          'team_creation_grants',
+          'team_member_permissions',
+          'tickets',
+          'ticket_events',
+          'ticket_attachments'
+        )
+        AND has_any_column_privilege(current_user, t.oid, 'SELECT')
+    `);
+
+    // 読み取れるテーブルが0件であることを確認する。
+    expect(result.rows).toEqual([]);
   });
 
   test("ボードAPIは社員マスタのID・会社ID・氏名だけを読み取れる", async () => {

@@ -4,7 +4,7 @@ import { fetchWithEmployeeSession } from "@team-task-board/contracts/server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-export async function fetchPlatformWithSession(path: `/api/${string}`) {
+export async function fetchBoardWithSession(path: `/api/${string}`): Promise<Response | null> {
   // ブラウザから届いた社員用Cookieを読む。
   const sessionCookie = (await cookies()).get(EMPLOYEE_SESSION_COOKIE_NAME);
   if (!sessionCookie?.value) {
@@ -12,11 +12,18 @@ export async function fetchPlatformWithSession(path: `/api/${string}`) {
   }
 
   // API通信は共通部品に任せ、画面側でログインページへの遷移を決める。
-  const response = await fetchWithEmployeeSession(
-    process.env.PLATFORM_API_ORIGIN,
-    path,
-    sessionCookie.value,
-  );
+  let response: Response;
+  try {
+    response = await fetchWithEmployeeSession(
+      process.env.TASK_BOARD_API_ORIGIN,
+      path,
+      sessionCookie.value,
+    );
+  } catch (error) {
+    // 通信失敗だけを扱い、Next.jsのredirectはこの外で呼ぶ。
+    console.error("ボードAPIに接続できませんでした。", error);
+    return null;
+  }
 
   // セッション切れならログイン画面に戻す。
   if (response.status === 401) {

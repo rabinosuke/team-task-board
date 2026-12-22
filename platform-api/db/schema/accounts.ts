@@ -70,9 +70,8 @@ export const employees = pgTable(
     // 初回のパスワード設定が済むまでは空欄にできる。
     passwordHash: text("password_hash"),
 
-    // 会社管理者の権限とチーム作成権限。指定しなければ両方とも false。
+    // 会社管理者の権限。指定しなければ false。
     isCompanyAdmin: boolean("is_company_admin").notNull().default(false),
-    canCreateTeam: boolean("can_create_team").notNull().default(false),
 
     // 招待メールを送ったときと、本人が初回パスワードを設定したときに記録する。
     invitedAt: timestamp("invited_at", { withTimezone: true }),

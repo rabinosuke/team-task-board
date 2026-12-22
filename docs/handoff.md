@@ -2,60 +2,54 @@
 
 更新日 2026-12-16
 
-**ボードAPIは所属を確認し、担当者名付きのチケット一覧を返せる。** 画面では引き続き所属チームの実データとサンプルカードを表示する。ブラウザからのボードAPIへの転送はまだ有効にしていない。
+**社員ログイン → 所属チーム一覧 → ボードでのチケット閲覧まで接続済み。** チーム名と3列のカードをDBから取得する。画面に固定のサンプルは置いていない。チケットが0件のチームでは、3列すべてに「チケットはありません」と表示する。
 
 ## 次にやること
 
-1. ボードAPIのチーム一覧・詳細とチーム作成権限を実装する。[既存DBからの移行](db-design.md#既存dbからの移行)と一覧の `permissions` を確認する。
-2. [切り替えの手順](basic-design.md#既存実装を切り替える順序)に沿って画面とNginxの接続先を切り替える。ボードは1回のリクエストで `{ team, tickets }` を取得する。動作確認後に共通基盤側の旧チームAPIを撤去し、新しいマイグレーションで共通基盤からチーム・所属の読み取り権限を外す。
+通常社員がチケットを操作できるところまでを優先する。次の候補は[新規起票と起票申請](basic-design.md#新規起票起票申請の入力項目)。実装に入る前に、[チームごとの操作ルール](basic-design.md#操作ルール)と[チケットの状態](db-design.md#チケットの状態)を確認する。
 
-**次の動作確認**　ブラウザでチームを切り替えると、選んだチームのDB上のカードだけが「未着手・作業中・完了」に分かれて表示される。初回リリースは通常社員の操作を優先し、SaaS運営者画面は後で作る。
+1. 直接起票できる社員と承認が必要な社員について、作成時のチェック・初期状態・チーム内の採番・履歴の保存を決める。
+2. 必要なテーブルと書き込み権限を追加し、ボードAPIから登録する。所属・会社・権限が違う場合や、同時登録時のテストも用意する。
+3. フォームから起票し、承認不要のカードが未着手の列に出ることと、承認待ちのカードが出ないことを確認する。
+
+社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。作成権限の付与・解除、チケット詳細・移動、添付などの変更機能、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
 
 ## 現在の実装
 
-| 部分 | 実装済みの内容と未接続の箇所 |
+| 確認したいこと | 読む場所 |
 | --- | --- |
-| 画面 | [チーム一覧](../frontend/app/page.tsx)から[ボード](../frontend/app/teams/%5BteamId%5D/board/page.tsx)へ遷移できる。[一覧・詳細の取得](../frontend/lib/platform/teams-api.ts)はフロントのNext.jsサーバーから `platform-api` を呼ぶ。カードは `SAMPLE_TICKETS` を使用中。 |
-| 共通基盤 | `platform-api` が会社・社員・ログイン・セッションを担当する。[内部API](../platform-api/app/internal/employee-session/route.ts)は社員用Cookieを照合し、有効なら `viewer` に `companyId`、`employeeId`、`isCompanyAdmin` を返す。 |
-| ボードAPI | `task-board-api` に[ログイン中の社員を取得する関数](../task-board-api/platform/get-current-employee.ts)と[所属検索](../task-board-api/teams/list-teams-for-employee.ts)がある。[ボード取得](../task-board-api/app/api/teams/%5BteamId%5D/board/route.ts)は[チケット検索](../task-board-api/tickets/list-tickets-for-board.ts)で担当者名を取得する。チーム一覧・詳細の移行はこれから。 |
-| Nginx | [現在の転送設定](../docker/nginx/default.conf)では `/api/auth/` が共通基盤に届く。ブラウザから直接 `/api/teams` を呼ぶと現時点では404になる。 |
-| 開発環境 | pnpmで依存関係を管理し、3アプリでGitの除外設定と[TypeScript設定とアプリをまたぐ共通部品](basic-design.md#アプリをまたぐ共通部品)を整理した。DB接続には共通の [db-client](../packages/db-client/src/index.ts) を使う。 |
+| ログインと社員の確認 | [共通基盤の内部API](../platform-api/app/internal/employee-session/route.ts)でCookieを照合し、会社ID・社員ID・会社管理者資格を返す。 |
+| チーム一覧 | [一覧API](../task-board-api/app/api/teams/route.ts)が[所属チーム](../task-board-api/teams/list-teams-for-employee.ts)と[作成権限](../task-board-api/teams/can-create-team.ts)を取得する。所属0件でも権限を返す。 |
+| チーム詳細・ボード | [本人確認](../task-board-api/platform/with-employee-session.ts) → [所属確認](../task-board-api/teams/with-team-access.ts) → [詳細](../task-board-api/app/api/teams/%5BteamId%5D/route.ts)または[ボード](../task-board-api/app/api/teams/%5BteamId%5D/board/route.ts)。未認証は401、認証後の他社・未所属・不正IDは404。 |
+| 3列と担当者名 | [チケットの検索](../task-board-api/tickets/list-tickets-for-board.ts)で同じ会社の社員を左外部結合して氏名を取得し、[列を組み立てる処理](../task-board-api/tickets/build-board-columns.ts)で未着手・作業中・完了に分ける。 |
+| 画面 | [一覧](../frontend/app/page.tsx)と[ボード](../frontend/app/teams/%5BteamId%5D/board/page.tsx)は[ボードAPIへの通信](../frontend/lib/task-board/teams-api.ts)を利用する。ボードは1回の取得で `{ team, columns }` を受け取り、各列の `tickets` を順番に描画する。 |
+| 通信経路 | [Nginx](../docker/nginx/default.conf)は公開の認証APIを共通基盤へ、`/api/teams` とその配下をボードAPIへ送る。サーバー描画時のフロントは `TASK_BOARD_API_ORIGIN` を使って直接ボードAPIを呼ぶ。 |
+| 部品の置き場所 | チームとチケットの区分・型・応答チェックは[ボード専用パッケージ](../task-board-api/contracts/package.json)。共通の認証・Cookie転送・UUID検査・DB接続は[プロジェクト直下の共通部品](basic-design.md#アプリをまたぐ共通部品)。 |
 
-## 共通部品とボードAPIの確認結果
+## 起動とDB
 
-2026-12-16、[担当者名の取得](basic-design.md#ボードでの担当者名の取得)まで確認した。共通パッケージ9件、共通基盤12件、ボードAPI 13件の計34件が成功。3アプリの型チェックと本番ビルド、フロントのlintも成功した。DB結合テスト6件を含めて再確認するときは[READMEの手順](../README.md#db結合テスト)を使う。
+- 別のMacでは[初回セットアップ](../README.md#初回セットアップ)から始める。更新前の環境では[更新手順](../README.md#チームapi移行前の環境を更新するとき)を確認する。既存環境で更新済みなら `docker compose up -d` で起動する。
+- [0006](../platform-api/drizzle/0006_add_team_creation_grants.sql) でチーム作成権限を専用テーブルに移し、[0007](../platform-api/drizzle/0007_retire_platform_teams.sql) で一致を確認して旧列を削除した。共通基盤からチーム・所属を読む権限と旧チームAPIは廃止済み。手動の権限付与は不要。
+- DBのデータと `.env` はGitに含まれない。新しいDBには社員やチケットが入っていない。テストDBは停止すると空になる。
 
-- テストDBに2社のデータを用意してログインし、Cookie付きでボードAPIを直接呼び出した。所属中は200で4枚の順序と担当者名（本人・別の社員・同じ担当者の複数枚・未割当）を確認した。未ログインは401、ID形式不正・未所属・他社は404。空のチームは200で `tickets: []`。検証後は7テーブルすべて0件に戻った。
-- [ルートのテスト](../task-board-api/app/api/teams/%5BteamId%5D/board/route.test.ts)で、共通基盤との通信はセッション照合の1回だけであることと、通信・所属検索・チケット検索の障害時に503を返すことを確認した。
-- ボードのDB結合テストでは [dbTest](../task-board-api/test/board-db-test.ts) を使う。運営者・会社・社員2人・開発と営業の2チーム・社員Aの開発チーム所属を用意する。各テストが必要な所属やチケットを追加する。テストごとに作成した会社を基準に後片付けする。別途、一時コンテナでチケット登録後に意図的に例外を起こし、テスト用DBの7テーブルがすべて0件に戻ることも確認した。
+## 確認結果
 
-共通部品を追加した変更を取得したら、まずプロジェクト直下でREADMEのインストール手順を実行する。共通部品の単体テストは次のコマンドで実行できる。
+2026年12月16日に開発用・テスト用DBで0007までの8件を確認。新しい空のDBにも2回適用し、重複がないことを確認した。照合テストでは1人分の権限を意図的にずらすと旧列の削除前に移行が止まり、元の権限が残った。
+
+| テスト | 結果 |
+| --- | --- |
+| Vitest | 共通部品6件、共通基盤12件、ボードAPI 25件の合計43件成功。うちDB結合テスト7件。 |
+| ビルド | 3アプリの型チェック・本番ビルド、フロントのLint、Drizzleの履歴検査、Nginxの設定検査が成功。 |
+| HTTP・Chrome | テストDBの2社でログイン。4枚の振り分けと担当者名、表示対象外の2枚、空の3列、所属0件、他社・脱退済み、不正ID、Cookie削除、スマホ幅を確認。旧チームAPIと外部からの内部APIは404。 |
+| 障害時 | 検証用の共通基盤APIを止めると一覧・ボードとも503。復旧後に「再試行」を押すと一覧2件、カード4枚が戻った。 |
+| 片付け | [テストデータの準備・削除](../task-board-api/test/board-db-test.ts)に加え、ブラウザ検証で作成したデータも削除し、テストDBの全8テーブルが空であることを確認。 |
+
+再実行は[READMEのDB結合テスト](../README.md#db結合テスト)に従う。`RUN_DB_TESTS=1` がなければ結合テストは実行されない。共通部品のテストはプロジェクト直下で次を実行する。
 
 ```bash
 docker compose run --rm --no-deps -T -w /workspace frontend \
   pnpm -r --filter @team-task-board/validation --filter @team-task-board/contracts run test
 ```
-
-## DB権限と確認結果
-
-[0004](../platform-api/drizzle/0004_api_table_permissions.sql)でAPIごとの権限を設定し、[0005](../platform-api/drizzle/0005_grant_board_employee_names.sql)で担当者名の取得に必要な3列の読み取りを追加した。開発用・テスト用の両DBで適用を確認済み。開発用は `docker compose run --rm migrate`、テスト用は `docker compose run --rm migrate-test`。今後、権限は新しいマイグレーションに書く。別の権限付与スクリプトを実行する必要はない。
-
-2026-12-15、空のDB、旧設定からの移行、再実行を確認した。両APIの型チェックとVitestの計9件が成功した。[権限・認証のテスト](../platform-api/db/api-permissions.integration.test.ts)で両APIの許可された操作と、ログインからセッション照合までを確認する。
-
-## 所属検索のテスト結果
-
-2026-12-14、[ボードAPIの結合テスト](../task-board-api/teams/list-teams-for-employee.integration.test.ts)が **1件成功（確認項目7つ）**。テスト用DBで運営者1人、会社1社、社員2人、チーム3件、所属3件を登録し、終了後に5テーブルすべて残り0件を確認した。
-
-| 検索関数 | 確認した内容 |
-| --- | --- |
-| `listTeamsForEmployee`（2項目） | 社員Aには開発チームがリーダーとして1件だけ返る。会社IDだけを別の値にすると空配列が返る。 |
-| `findTeamForEmployee`（5項目） | 開発チームは情報と役割が返る。脱退済みの営業チーム、社員Bだけが所属する経理チーム、未登録のチームID、会社IDの不一致は各々 `null` が返る。 |
-
-このDB検索テストでは、会社IDの不一致に新しいUUIDを使った。別会社のチームを指定したときの[HTTP応答](basic-design.md#チーム一覧とボードを開く順番)は、上記のボードAPIの確認結果を参照する。
-
-### テストを再実行する前に
-
-[READMEの結合テスト手順](../README.md#db結合テスト)を使う。テスト用DBは停止すると空になる。登録・削除はテスト用DB限定の `test_setup`、実際の検索は共通基盤の `test_app` またはボードの `task_board_api` が行う。通常のテストでは `RUN_DB_TESTS=1` がないと結合テストはスキップされる。
 
 ## 設計を調べるとき
 

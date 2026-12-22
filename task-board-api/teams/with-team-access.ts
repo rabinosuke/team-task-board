@@ -1,49 +1,45 @@
 import type { CurrentEmployee } from "@team-task-board/contracts/auth";
-import type { TeamSummary } from "@team-task-board/contracts/teams";
+import type { TeamSummary } from "@team-task-board/board-contracts/teams";
 import { isUuid } from "@team-task-board/validation";
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentEmployee } from "../platform/get-current-employee";
+import { withEmployeeSession } from "../platform/with-employee-session";
 import { findTeamForEmployee } from "./list-teams-for-employee";
 
-// チームを指定する参照APIの共通処理。所属確認に成功したときだけloadを呼ぶ。
-// 更新操作には、別途その操作に必要な権限の確認も必要。
-export async function withTeamAccess<T>(
+// チーム詳細・ボード取得時の共通処理。
+export function withTeamAccess<T>(
   request: NextRequest,
   params: Promise<{ teamId: string }>,
   resourceName: string,
-  load: (employee: CurrentEmployee, team: TeamSummary) => Promise<T>,
+
+  // データを取得できない場合はnullも返せるようにする。
+  load: (employee: CurrentEmployee, team: TeamSummary) =>
+    T | null | Promise<T | null>,
 ) {
-  // 成功時もエラー時も、社員ごとの応答をキャッシュさせない。
-  const headers = { "Cache-Control": "no-store" };
+  // ログイン中の社員を確認する。
+  return withEmployeeSession(request, resourceName, async (employee) => {
 
-  try {
-    // ログイン確認を先に行う。チームIDも不正なときは401を優先する。
-    const employee = await getCurrentEmployee(request);
-    if (employee === null) {
-      return NextResponse.json(
-        { message: "ログインしてください。" },
-        { status: 401, headers },
-      );
-    }
-
-    // 形式が違うIDならDBを検索しない。他社・未所属・脱退済みも同じ404で扱う。
+    // URLからチームIDを取得する。
     const { teamId } = await params;
-    const team = isUuid(teamId) ? await findTeamForEmployee(employee, teamId) : null;
-    if (team === null) {
+
+    // UUIDの形式とチームへの所属を確認する。
+    const team = isUuid(teamId)
+      ? await findTeamForEmployee(employee, teamId)
+      : null;
+
+    // 所属している場合だけデータ取得処理を実行する。
+    const result = team
+      ? await load(employee, team)
+      : null;
+
+    // 未所属・脱退済み・取得中に所属を失った場合。
+    if (result === null) {
       return NextResponse.json(
         { message: "チームが見つかりません。" },
-        { status: 404, headers },
+        { status: 404 },
       );
     }
 
-    // 個別の検索もtry内で待ち、DB障害が起きた場合は503を返す。
-    const data = await load(employee, team);
-    return NextResponse.json(data, { status: 200, headers });
-  } catch (error) {
-    console.error(`${resourceName}情報の取得に失敗しました。`, error);
-    return NextResponse.json(
-      { message: `現在${resourceName}を取得できません。時間をおいて再度お試しください。` },
-      { status: 503, headers },
-    );
-  }
+    // 取得したデータをJSON形式で返す。
+    return NextResponse.json(result);
+  });
 }

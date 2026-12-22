@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "vitest";
-import { teams, teamMemberships } from "../db/schema/teams";
+import { teams, teamMemberships, teamCreationGrants } from "../db/schema/teams";
 import { dbTest } from "../test/board-db-test";
+import { canCreateTeam } from "./can-create-team";
 import { findTeamForEmployee, listTeamsForEmployee } from "./list-teams-for-employee";
 
 dbTest("本人が現在所属しているチームだけを返す", async ({ setupDb, board }) => {
@@ -121,4 +122,25 @@ dbTest("本人が現在所属しているチームだけを返す", async ({ set
 
   // 会社IDが一致しないため、チーム情報を取得できないことを確認する。
   expect(wrongCompanyTeam).toBeNull();
+});
+
+dbTest("所属がない社員でも自社で付与された作成権限だけを取得する", async ({ setupDb, board }) => {
+  const { companyId, employeeA, employeeB } = board;
+  const viewer = { companyId, employeeId: employeeB.id };
+
+  // 社員Bには所属がない。権限付与で一覧の件数は変わらない。
+  expect(await canCreateTeam(viewer)).toBe(false);
+  await setupDb.insert(teamCreationGrants).values(viewer);
+  expect(await listTeamsForEmployee(viewer)).toEqual([]);
+  expect(await canCreateTeam(viewer)).toBe(true);
+  expect(await canCreateTeam({ ...viewer, companyId: randomUUID() })).toBe(false);
+  expect(await canCreateTeam({ companyId, employeeId: employeeA.id })).toBe(false);
+
+  // 複合キーで二重付与と他社との組み合わせをDBでも拒否する。
+  await expect(setupDb.insert(teamCreationGrants).values(viewer)).rejects.toMatchObject({
+    cause: { code: "23505" },
+  });
+  await expect(setupDb.insert(teamCreationGrants).values({
+    ...viewer, companyId: randomUUID(),
+  })).rejects.toMatchObject({ cause: { code: "23503" } });
 });

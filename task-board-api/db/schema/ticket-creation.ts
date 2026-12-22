@@ -1,0 +1,166 @@
+// SQLを直接記述するために使用する。
+import { sql } from "drizzle-orm";
+
+// PostgreSQLのテーブルやカラムを定義する関数。
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+// 外部キーの参照先となるテーブルを読み込む。
+import { employees } from "../../../platform-api/db/schema/accounts";
+import { teamMemberships } from "./teams";
+import { tickets } from "./tickets";
+
+// 1. メンバーの個別権限テーブル。
+export const teamMemberPermissions = pgTable(
+  "team_member_permissions",
+  {
+    // チームID。
+    teamId: uuid("team_id").notNull(),
+
+    // 社員ID。
+    employeeId: uuid("employee_id").notNull(),
+
+    // 個別に許可された操作。
+    // create_direct：直接起票
+    // assign：割り振り
+    permissionCode: text("permission_code").notNull(),
+  },
+  (table) => [
+    // 同じ社員に同じ権限を二重登録させない。
+    primaryKey({
+      columns: [
+        table.teamId,
+        table.employeeId,
+        table.permissionCode,
+      ],
+    }),
+
+    // チームと社員の組み合わせが
+    // 所属テーブルに存在することを確認する。
+    foreignKey({
+      name: "team_member_permissions_membership_fk",
+      columns: [
+        table.teamId,
+        table.employeeId,
+      ],
+      foreignColumns: [
+        teamMemberships.teamId,
+        teamMemberships.employeeId,
+      ],
+    }),
+  ],
+);
+
+// 2. チケットの操作履歴テーブル。
+export const ticketEvents = pgTable(
+  "ticket_events",
+  {
+    // 履歴ID。
+    id: uuid("id").defaultRandom().primaryKey(),
+
+    // 操作対象のチケットID。
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+
+    // 操作した社員のID。
+    actorEmployeeId: uuid("actor_employee_id")
+      .notNull()
+      .references(() => employees.id),
+
+    // 操作の種類。
+    // created：直接起票
+    // requested：起票申請
+    eventType: text("event_type").notNull(),
+
+    // 操作日時。
+    occurredAt: timestamp("occurred_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow(),
+
+    // 変更前のデータ。
+    beforeValues: jsonb("before_values"),
+
+    // 変更後のデータ。
+    afterValues: jsonb("after_values"),
+
+    // 差し戻し・却下などの理由。
+    reason: text("reason"),
+  },
+  (table) => [
+    // チケットごとの履歴を検索しやすくする。
+    index("ticket_events_ticket_time_idx").on(
+      table.ticketId,
+      table.occurredAt,
+    ),
+  ],
+);
+
+// 3. 添付資料テーブル。
+export const ticketAttachments = pgTable(
+  "ticket_attachments",
+  {
+    // 添付資料ID。
+    id: uuid("id").defaultRandom().primaryKey(),
+
+    // 添付先のチケットID。
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+
+    // 添付した社員のID。
+    uploadedByEmployeeId: uuid("uploaded_by_employee_id")
+      .notNull()
+      .references(() => employees.id),
+
+    // 元のファイル名。
+    fileName: text("file_name").notNull(),
+
+    // ファイルの種類。
+    mediaType: text("media_type").notNull(),
+
+    // ファイルサイズ（バイト単位）。
+    sizeBytes: integer("size_bytes").notNull(),
+
+    // ファイル本体の保存先を特定するキー。
+    storageKey: text("storage_key")
+      .notNull()
+      .unique(),
+
+    // 添付日時。
+    uploadedAt: timestamp("uploaded_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow(),
+
+    // 削除日時。
+    deletedAt: timestamp("deleted_at", {
+      withTimezone: true,
+    }),
+  },
+  (table) => [
+    // ファイルサイズを10MB以下に制限する。
+    check(
+      "ticket_attachments_size_check",
+      sql`${table.sizeBytes} BETWEEN 0 AND 10000000`,
+    ),
+
+    // チケットごとの添付資料を検索しやすくする。
+    index("ticket_attachments_ticket_idx").on(
+      table.ticketId,
+    ),
+  ],
+);

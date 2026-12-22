@@ -8,10 +8,10 @@ test("セッションのCookieだけを転送し、キャッシュとリダイ�
   const request = vi.fn().mockResolvedValue(response);
   vi.stubGlobal("fetch", request);
 
-  const result = await fetchWithEmployeeSession("http://platform-api:3000", "/api/teams", "a;b=c");
+  const result = await fetchWithEmployeeSession("http://task-board-api:3000", "/api/teams", "a;b=c");
   // ログイン画面への遷移や401の扱いは呼び出し側に任せる。
   expect(result).toBe(response);
-  expect(request).toHaveBeenCalledWith(new URL("http://platform-api:3000/api/teams"), {
+  expect(request).toHaveBeenCalledWith(new URL("http://task-board-api:3000/api/teams"), {
     method: "GET",
     headers: { Cookie: "task_board_employee_session=a%3Bb%3Dc" },
     cache: "no-store",

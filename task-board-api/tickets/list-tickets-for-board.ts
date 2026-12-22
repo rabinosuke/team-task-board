@@ -22,10 +22,12 @@ import { activeMembershipCondition } from "../teams/active-membership";
 
 // チケットテーブルの定義を読み込む。
 import { tickets } from "../db/schema/tickets";
+// 添付資料の有無を確認するために使う。
+import { ticketAttachments } from "../db/schema/ticket-creation";
 
 // チーム検索と共通の型を使い、会社IDと社員IDをセットで受け取る。
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
-import type { BoardTicket } from "@team-task-board/contracts/tickets";
+import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
 
 // ログイン社員が現在所属するチームの、ボードに表示するチケットを取得する。
 export async function listTicketsForBoard(
@@ -45,6 +47,14 @@ export async function listTicketsForBoard(
       assigneeEmployeeId: tickets.assigneeEmployeeId, // 担当者ID
       assigneeName: employees.fullName,               // 担当者名（未割当ならNULL）
       dueDate: tickets.dueOn,                        // 作業期限
+
+      // 削除されていない添付資料が1件でもあればtrue。
+      hasAttachments: sql<boolean>`EXISTS (
+        SELECT 1
+        FROM ${ticketAttachments}
+        WHERE ${ticketAttachments.ticketId} = ${tickets.id}
+          AND ${ticketAttachments.deletedAt} IS NULL
+      )`,
     })
 
     // FROM：検索対象のテーブルを指定する。

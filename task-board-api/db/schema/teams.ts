@@ -1,4 +1,4 @@
-import { TEAM_ROLES } from "@team-task-board/contracts/teams";
+import { TEAM_ROLES } from "@team-task-board/board-contracts/teams";
 import {
   boolean,
   foreignKey,
@@ -12,6 +12,23 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { companies, employees } from "../../../platform-api/db/schema/accounts";
+
+// チーム作成権限。所属や会社管理者資格と独立し、同じ会社の社員だけに付与する。
+export const teamCreationGrants = pgTable(
+  "team_creation_grants",
+  {
+    companyId: uuid("company_id").notNull(),
+    employeeId: uuid("employee_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.employeeId] }),
+    foreignKey({
+      name: "team_creation_grants_company_employee_fk",
+      columns: [table.companyId, table.employeeId],
+      foreignColumns: [employees.companyId, employees.id],
+    }),
+  ],
+);
 
 // チームでチケットをどう起票できるか。
 export const teamCreationMode = pgEnum("team_creation_mode", [

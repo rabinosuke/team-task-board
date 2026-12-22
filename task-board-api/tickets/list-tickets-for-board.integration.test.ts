@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { expect } from "vitest";
 import { teamMemberships } from "../db/schema/teams";
 import { tickets } from "../db/schema/tickets";
+// 添付資料テーブルを読み込む。
+import { ticketAttachments } from "../db/schema/ticket-creation";
 import { dbTest } from "../test/board-db-test";
 import { listTicketsForBoard } from "./list-tickets-for-board";
 
@@ -209,6 +211,38 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
         workStatus: "todo",
       },
     ]);
+
+    // 添付資料のテストデータで共通の項目。
+    const file = {
+      uploadedByEmployeeId: employeeA.id,
+      fileName: "資料.txt",
+      mediaType: "text/plain",
+      sizeBytes: 100,
+    };
+
+    // 添付資料を3件登録する。
+    await tx.insert(ticketAttachments).values([
+
+      // 作業中のチケットに有効な添付資料を2件登録する。
+      {
+        ...file,
+        ticketId: workingId,
+        storageKey: randomUUID(),
+      },
+      {
+        ...file,
+        ticketId: workingId,
+        storageKey: randomUUID(),
+      },
+
+      // 未着手のチケットには削除済みの添付資料を登録する。
+      {
+        ...file,
+        ticketId: todoId,
+        storageKey: randomUUID(),
+        deletedAt: new Date(),
+      },
+    ]);
   });
 
   // ----------------------------------------
@@ -240,6 +274,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: employeeB.id,
       assigneeName: employeeB.fullName,
       dueDate: "2026-12-31",
+      hasAttachments: true,
     },
 
     // 2件目：未着手のチケット
@@ -250,6 +285,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: null,
       assigneeName: null,
       dueDate: null,
+      hasAttachments: false,
     },
 
     // 3件目：完了から13日のチケット
@@ -260,6 +296,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: employeeB.id,
       assigneeName: employeeB.fullName,
       dueDate: null,
+      hasAttachments: false,
     },
   ]);
 
@@ -282,6 +319,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: null,
       assigneeName: null,
       dueDate: null,
+      hasAttachments: false,
     },
   ]);
 

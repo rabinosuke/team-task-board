@@ -1,6 +1,6 @@
 import { isUuid } from "@team-task-board/validation";
 
-// DBに保存する値と、APIが返す役割を同じ定義から作る。
+// ボードの役割コード。DBの区分と通信で同じ定義を使う。
 export const TEAM_ROLES = ["leader", "member"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
@@ -11,7 +11,15 @@ export type TeamSummary = {
 };
 
 export type TeamResponse = { team: TeamSummary };
-export type TeamListResponse = { teams: TeamSummary[] };
+
+export type TeamListResponse = {
+  teams: TeamSummary[];
+  // 個々のチームへの所属とは別の権限。所属が0件でも返す。
+  permissions: {
+    isCompanyAdmin: boolean;
+    canCreateTeam: boolean;
+  };
+};
 
 function isTeamSummary(value: unknown): value is TeamSummary {
   return (
@@ -29,12 +37,22 @@ export function readTeam(body: unknown): TeamSummary {
   return body.team;
 }
 
-export function readTeams(body: unknown): TeamSummary[] {
+export function readTeams(body: unknown): TeamListResponse {
   if (
     !body || typeof body !== "object" || !("teams" in body) ||
-    !Array.isArray(body.teams) || !body.teams.every(isTeamSummary)
+    !Array.isArray(body.teams) || !body.teams.every(isTeamSummary) ||
+    !("permissions" in body) || !body.permissions || typeof body.permissions !== "object" ||
+    !("isCompanyAdmin" in body.permissions) || typeof body.permissions.isCompanyAdmin !== "boolean" ||
+    !("canCreateTeam" in body.permissions) || typeof body.permissions.canCreateTeam !== "boolean"
   ) {
     throw new Error("チーム一覧の応答形式が正しくありません");
   }
-  return body.teams;
+
+  return {
+    teams: body.teams,
+    permissions: {
+      isCompanyAdmin: body.permissions.isCompanyAdmin,
+      canCreateTeam: body.permissions.canCreateTeam,
+    },
+  };
 }

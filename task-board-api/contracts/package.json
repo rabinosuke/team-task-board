@@ -1,0 +1,13 @@
+{
+  "name": "@team-task-board/board-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./teams": "./teams.ts",
+    "./tickets": "./tickets.ts"
+  },
+  "dependencies": {
+    "@team-task-board/validation": "workspace:*"
+  }
+}
