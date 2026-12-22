@@ -22,8 +22,13 @@
 | 社員 | 検索 | [担当者名の参照](#担当者名の参照)用に `id`、`company_id`、`full_name` の3列だけ検索 |
 | 社員セッション | 検索・登録 | なし |
 | 運営者 | なし | なし |
-| チーム・所属・チーム作成権限 | なし | 検索 |
-| チケット | なし | 検索 |
+| チーム | なし | 検索、採番用の `last_ticket_no` 列だけ更新 |
+| 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
+| チケット | なし | 検索・登録 |
+| チケット履歴 | なし | 登録 |
+| 添付資料 | なし | 登録、`ticket_id` と `deleted_at` の2列だけ検索 |
+
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。履歴や添付ファイル名などを詳細画面で読むための権限は未付与。必要な列を決めてから新しいマイグレーションと[権限テスト](../platform-api/db/api-permissions.integration.test.ts)に追加する。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -246,7 +251,7 @@ erDiagram
 
 #### 担当者名の参照
 
-`tickets` は担当者の内部IDだけを `assignee_employee_id` に保存する。氏名は[ボードのチケット検索](../task-board-api/tickets/list-tickets-for-board.ts)で、その時点の `employees.full_name` を取得する。
+`tickets` は担当者の内部IDだけを `assignee_employee_id` に保存する。氏名は[一覧と詳細の共通検索条件](../task-board-api/tickets/ticket-query-conditions.ts)を使い、その時点の `employees.full_name` を取得する。
 
 1. `tickets` と `team_memberships` を `team_id` で内部結合し、セッションで確認した会社ID・社員IDと一致する本人の有効な所属（`left_at IS NULL`）に限定する。
 2. `employees` を `LEFT JOIN` する。`ON` に `employees.id = tickets.assignee_employee_id` と `employees.company_id = team_memberships.company_id` の両方を指定する。未割当でもチケットを残し、[担当者名を `null` で返す](basic-design.md#ボードでの担当者名の取得)。
@@ -266,7 +271,9 @@ erDiagram
 | 添付日時 | `uploaded_at` | 日時 | ○ | 添付一覧に表示 |
 | 削除日時 | `deleted_at` | 日時 | — | 削除した添付に記録する案 |
 
-1ファイル1行。ファイル本体はファイル保管先に置く。追加時に形式・1ファイル10MB・1チケット5件を確認する。削除日時が空欄の添付が1件以上あれば、カードにクリップのマークを表示する。閲覧・ダウンロードではチケットと同じ組織・申請の閲覧条件を確認する。
+1ファイル1行。開発環境では、ボードAPIにマウントした `ticket_attachments` ボリュームにファイル本体を保存する。DBには保存先キーを記録する。ファイルはDBのトランザクション外にあるため、添付処理中に失敗した場合は作成済みファイルの削除を試みる。プロセス中断や確定時の障害で残ったファイルの照合は今後の課題。
+
+追加時に形式・1ファイル10MB・1チケット5件を確認する。削除日時が空欄の添付が1件以上あれば、カードにクリップのマークを表示する。閲覧・ダウンロードではチケットと同じ組織・申請の閲覧条件を確認する。
 
 ### チケット履歴 `ticket_events`
 
