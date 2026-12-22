@@ -69,6 +69,15 @@ export async function POST(
       });
     }
 
+    // 表示後に権限が変わっても、申請を本人の意図に反して直接起票しない。
+    // 許可する操作は常にDBの権限で決める。旧フォームはこの項目を送らない。
+    const expectedMode = formData.get("expectedMode");
+    if (expectedMode !== null && expectedMode !== permissions.mode) {
+      return reply(409, {
+        message: "起票方法が変わりました。画面を更新してください。",
+      });
+    }
+
     // 5. サーバー側でも入力内容をチェックする。
     // タイトル・説明・期限・担当者・添付資料が対象。
     const input = await validateTicket(formData, permissions);

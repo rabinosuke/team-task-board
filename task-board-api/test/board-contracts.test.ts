@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
-import { readBoard } from "@team-task-board/board-contracts/tickets";
+import { readBoard, readCreatedTicket } from "@team-task-board/board-contracts/tickets";
 import { buildBoardColumns } from "../tickets/build-board-columns";
 
 const team = { teamId: randomUUID(), name: "開発チーム", role: "member" };
@@ -168,4 +168,22 @@ test("担当者が未割当でも受け取れる。列違いや不正なカー�
       columns: [invalid, ...columns.slice(1)],
     })).toThrow();
   }
+});
+
+test("起票結果は承認不要・未着手または承認待ち・フェーズなしの組み合わせを受け取る", () => {
+  const direct = { id: randomUUID(), ticketNo: 1, approvalStatus: "not_required", workStatus: "todo" };
+  const request = { ...direct, approvalStatus: "pending", workStatus: null };
+  expect(readCreatedTicket({ ticket: direct })).toEqual(direct);
+  expect(readCreatedTicket({ ticket: request })).toEqual(request);
+
+  for (const invalid of [
+    { ...direct, id: "invalid" },
+    { ...direct, ticketNo: 0 },
+    { ...direct, workStatus: null },
+    { ...request, workStatus: "todo" },
+    { ...request, approvalStatus: "approved" },
+  ]) {
+    expect(() => readCreatedTicket({ ticket: invalid })).toThrow();
+  }
+  expect(() => readCreatedTicket(null)).toThrow();
 });

@@ -173,3 +173,32 @@ export function readBoard(body: unknown): BoardResponse {
     columns: body.columns,
   };
 }
+
+// 画面を開いた後も権限が変わり得るため、保存結果は201の応答で判断する。
+export function readCreatedTicket(body: unknown) {
+  if (!body || typeof body !== "object" || !("ticket" in body)) {
+    throw new Error("起票結果がありません");
+  }
+
+  const ticket = body.ticket;
+  if (
+    !ticket || typeof ticket !== "object" ||
+    !("id" in ticket) || !isUuid(ticket.id) ||
+    !("ticketNo" in ticket) || typeof ticket.ticketNo !== "number" ||
+    !Number.isSafeInteger(ticket.ticketNo) || ticket.ticketNo < 1 ||
+    !("approvalStatus" in ticket) || !("workStatus" in ticket) ||
+    !(
+      (ticket.approvalStatus === "not_required" && ticket.workStatus === "todo") ||
+      (ticket.approvalStatus === "pending" && ticket.workStatus === null)
+    )
+  ) {
+    throw new Error("起票結果の形式が正しくありません");
+  }
+
+  return {
+    id: ticket.id,
+    ticketNo: ticket.ticketNo,
+    approvalStatus: ticket.approvalStatus,
+    workStatus: ticket.workStatus,
+  };
+}

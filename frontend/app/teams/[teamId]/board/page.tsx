@@ -37,6 +37,7 @@ async function BoardContent({ params }: BoardPageProps) {
           <div className="ml-auto">
             <TicketForm
               teamId={teamId}
+              mode={board.team.ticketPermissions.mode}
               canAssign={board.team.ticketPermissions.canAssign}
               assigneeOptions={board.team.assigneeOptions}
             />

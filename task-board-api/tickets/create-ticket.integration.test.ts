@@ -40,11 +40,12 @@ afterEach(() => {
 // ブラウザが送るのと同じ形式のFormDataを用意し、起票APIに渡す。
 async function postTicket(
   teamId: string,
-  options: { assignee?: string; file?: File; title?: string } = {},
+  options: { assignee?: string; file?: File; title?: string; expectedMode?: "direct" | "request" } = {},
 ) {
   const form = new FormData();
   form.set("title", options.title ?? "テスト起票");
   if (options.assignee) form.set("assigneeEmployeeId", options.assignee);
+  if (options.expectedMode) form.set("expectedMode", options.expectedMode);
   if (options.file) form.append("attachments", options.file);
 
   const request = new NextRequest(`http://board/api/teams/${teamId}/tickets`, {
@@ -95,7 +96,7 @@ dbTest("直接起票は未着手・未割当で登録し、履歴を残す", asy
   const viewer = login(board.employeeA);
   const teamId = board.developmentTeam.id;
 
-  const response = await postTicket(teamId);
+  const response = await postTicket(teamId, { expectedMode: "direct" });
   expect(response.status).toBe(201);
   const { ticket } = await response.json();
   expect(ticket).toMatchObject({ ticketNo: 1, approvalStatus: "not_required", workStatus: "todo" });
@@ -113,7 +114,7 @@ dbTest("起票申請は承認待ちで保存し、ボードに表示しない", 
   const teamId = await addTeam(setupDb, board.employeeA, board.employeeB, "approval_required");
   const viewer = login(board.employeeB);
 
-  const response = await postTicket(teamId);
+  const response = await postTicket(teamId, { expectedMode: "request" });
   expect(response.status).toBe(201);
   const { ticket } = await response.json();
   expect(ticket).toMatchObject({ approvalStatus: "pending", workStatus: null });
@@ -275,5 +276,22 @@ dbTest("起票方法が途中で変わったら409で中止する", async ({ boa
   const result = await createTicket(employee, teamId, input, initial);
 
   expect(result).toMatchObject({ ok: false, status: 409 });
+  await expectNoTicket(setupDb, teamId);
+});
+
+// 10. 画面を開いてからPOSTが届くまでに起票権限が変わった場合。
+dbTest("表示時の申請と直接起票を勝手に切り替えず、両方向で409にする", async ({ board, setupDb }) => {
+  const teamId = await addTeam(setupDb, board.employeeA, board.employeeB, "approval_required");
+  login(board.employeeB);
+  const toRequest = await postTicket(teamId, { expectedMode: "direct" });
+  expect(toRequest.status).toBe(409);
+  await expectNoTicket(setupDb, teamId);
+
+  // 申請制のチームでも、個別権限を付与された社員は直接起票に変わる。
+  await setupDb.insert(teamMemberPermissions).values({
+    teamId, employeeId: board.employeeB.id, permissionCode: "create_direct",
+  });
+  const toDirect = await postTicket(teamId, { expectedMode: "request" });
+  expect(toDirect.status).toBe(409);
   await expectNoTicket(setupDb, teamId);
 });
