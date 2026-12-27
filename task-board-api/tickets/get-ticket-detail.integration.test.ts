@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
+import * as history from "./list-ticket-events";
+import { editTicket } from "./edit-ticket";
+import { addTicket } from "../test/ticket-change-test";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketEvents, ticketAttachments } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
@@ -214,4 +217,26 @@ dbTest("未所属・脱退済み・他社・別チーム・存在しないID・�
     leftAt: sql`now() - interval '1 day'`,
   });
   expect(await getTicketDetail(other, teamId, id)).toBeNull();
+});
+
+dbTest("本体の取得後に別接続が編集しても、取得中の応答には次の履歴が混ざらない", async ({ setupDb, board }) => {
+  const { companyId, employeeA, developmentTeam: { id: teamId } } = board;
+  const employee = { companyId, employeeId: employeeA.id };
+  const id = await addTicket(setupDb, teamId, employeeA, { title: "変更前" });
+  const list = history.listTicketEvents;
+  const spy = vi.spyOn(history, "listTicketEvents").mockImplementationOnce(async (...args) => {
+    const expected = { title: "変更前", description: null, dueDate: null };
+    expect(await editTicket(employee, teamId, id, {
+      expected, changes: { ...expected, title: "変更後" },
+    })).toBe("saved");
+    return list(...args);
+  });
+  try {
+    expect(await getTicketDetail(employee, teamId, id)).toMatchObject({ title: "変更前", events: [] });
+    expect(await getTicketDetail(employee, teamId, id)).toMatchObject({
+      title: "変更後", events: [{ eventType: "edited" }],
+    });
+  } finally {
+    spy.mockRestore();
+  }
 });

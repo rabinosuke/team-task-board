@@ -12,11 +12,10 @@ import {
 import { getDb } from "@team-task-board/db-client";
 
 // 共通基盤が管理している社員マスタの定義を、担当者名の参照に使う。
-import { employees } from "../../platform-api/db/schema/accounts";
 
 // ログイン中の社員が現在もチームに所属しているか確認する。
 import { teamMemberships } from "../db/schema/teams";
-import { activeTicketAttachment, ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
+import { activeTicketAttachment, ticketQueryConditions } from "./ticket-query-conditions";
 
 // チケットテーブルの定義を読み込む。
 import { tickets } from "../db/schema/tickets";
@@ -40,7 +39,7 @@ export async function listTicketsForBoard(
 
     // SELECT：取得するカラムを指定する。
     .select({
-      ...ticketFields,
+      ...conditions.fields,
       canChangeStatus: conditions.canChangeStatus,
 
       // 削除されていない添付資料が1件でもあればtrue。
@@ -55,7 +54,7 @@ export async function listTicketsForBoard(
     .from(tickets)
 
     .innerJoin(teamMemberships, conditions.membership)
-    .leftJoin(employees, conditions.assignee)
+    .leftJoin(conditions.assignees, conditions.assignee)
 
     // ボードでは、公開済みのチケットからさらに表示対象を絞る。
     .where(

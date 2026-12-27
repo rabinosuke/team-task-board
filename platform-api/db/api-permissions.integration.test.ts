@@ -106,7 +106,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     expect(result.rows).toEqual([{ attname: "deleted_at", can_delete: false }]);
   });
 
-  test("ボードAPIは申請履歴の理由と変更前後の値を含む8列を読める", async () => {
+  test("ボードAPIは申請履歴の理由と変更前後の値、再送判定を含む10列を読める", async () => {
     const result = await getDb().$client.query(`
       SELECT attname
       FROM pg_attribute
@@ -117,7 +117,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     `);
 
     expect(result.rows.map((row) => row.attname)).toEqual([
-      "actor_employee_id", "after_values", "before_values", "event_type", "id", "occurred_at", "reason", "ticket_id",
+      "actor_employee_id", "after_values", "before_values", "event_type", "id", "occurred_at", "operation_hash", "operation_id", "reason", "ticket_id",
     ]);
   });
 

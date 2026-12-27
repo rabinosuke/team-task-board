@@ -2,7 +2,7 @@ import "server-only";
 import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
 import { fetchWithEmployeeSession } from "@team-task-board/contracts/server";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 
 export async function fetchBoardWithSession(path: `/api/${string}`): Promise<Response | null> {
   // ブラウザから届いた社員用Cookieを読む。
@@ -20,7 +20,8 @@ export async function fetchBoardWithSession(path: `/api/${string}`): Promise<Res
       sessionCookie.value,
     );
   } catch (error) {
-    // 通信失敗だけを扱い、Next.jsのredirectはこの外で呼ぶ。
+    // 事前描画の中断はNext.jsに返し、APIの通信失敗として扱わない。
+    unstable_rethrow(error);
     console.error("ボードAPIに接続できませんでした。", error);
     return null;
   }

@@ -1,5 +1,14 @@
+import { setAttachments } from "@team-task-board/board-contracts/attachments";
 import { readRequestDetail, type Decision } from "@team-task-board/board-contracts/requests";
 import { ticketUrl } from "../board/ticket-api";
+
+// 元のフォームは競合時の復元用に残す。ファイル名の変換は送信するコピーだけに行う。
+function submissionBody(input: FormData) {
+  const body = new FormData();
+  for (const [name, value] of input) if (name !== "attachments") body.append(name, value);
+  setAttachments(body, input.getAll("attachments").filter((value): value is File => value instanceof File));
+  return body;
+}
 
 // 申請詳細と申請履歴の取得、操作後・競合時の応答に同じ検査を使う。
 export async function requestDetail(teamId: string, id: string, input: AbortSignal | Decision | FormData) {
@@ -7,8 +16,8 @@ export async function requestDetail(teamId: string, id: string, input: AbortSign
   const response = input instanceof AbortSignal
     ? await fetch(url, { signal: input, cache: "no-store" })
     : input instanceof FormData
-      ? await fetch(url + "/resubmit", { method: "POST", body: input })
-      : await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+      ? await fetch(url + "/resubmit", { method: "POST", body: submissionBody(input), signal: AbortSignal.timeout(60000) })
+      : await fetch(url, { method: "PATCH", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   const body = await response.json().catch(() => null);
   if (response.status === 200 || response.status === 409) {
     return { status: response.status, detail: readRequestDetail(body, id) } as const;

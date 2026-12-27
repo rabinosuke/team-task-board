@@ -19,10 +19,10 @@ const headers = { Cookie: "task_board_employee_session=sample", "sec-fetch-site"
 const file = (name = "資料.txt") => new File(["資料の内容"], name);
 const path = (teamId: string, ticketId: string) => `http://board/api/teams/${teamId}/tickets/${ticketId}/attachments`;
 
-async function add(teamId: string, ticketId: string, files: File[] = [file()]) {
+async function add(teamId: string, ticketId: string, files: File[] = [file()], key: string = randomUUID()) {
   const body = new FormData();
   for (const input of files) body.append("attachments", input);
-  const request = new NextRequest(path(teamId, ticketId), { headers, method: "POST", body });
+  const request = new NextRequest(path(teamId, ticketId), { headers: { ...headers, "Idempotency-Key": key }, method: "POST", body });
   const response = await POST(request, { params: Promise.resolve({ teamId, ticketId }) });
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   return response;
@@ -147,8 +147,27 @@ dbTest("ファイル未選択・形式違い・保存失敗では添付・履歴
   const second = file();
   vi.spyOn(second, "arrayBuffer").mockRejectedValueOnce(new Error("読み取り失敗"));
   await expect(changeTicketAttachments(viewer, teamId, ticketId, {
-    type: "add", attachments: [file(), second].map((f) => ({ file: f, mediaType: "text/plain" })),
+    type: "add", operationId: randomUUID(), attachments: [file(), second].map((f) => ({ file: f, mediaType: "text/plain" })),
   })).rejects.toThrow("読み取り失敗");
   expect(await readdir(folder)).toEqual([]);
   expect(await getTicketDetail(viewer, teamId, ticketId)).toMatchObject({ attachments: [], events: [] });
+});
+
+dbTest("添付追加の再送はファイルと履歴を二重に登録しない", async ({ setupDb, board, folder }) => {
+  const { employeeA, developmentTeam: { id: teamId } } = board;
+  const viewer = login(employeeA);
+  const id = await addTicket(setupDb, teamId, employeeA);
+  const key = randomUUID();
+  const send = () => add(teamId, id, [file()], key);
+  const results = await Promise.all([send(), send()]);
+  expect(results.map(r => r.status)).toEqual([200, 200]);
+  const replay = await send();
+  expect(replay.status).toBe(200);
+  expect(replay.headers.get("Idempotency-Replayed")).toBe("true");
+  expect((await add(teamId, id, [file("変更.txt")], key)).status).toBe(409);
+  expect((await add(teamId, id, [file()], "invalid")).status).toBe(400);
+  const detail = await getTicketDetail(viewer, teamId, id);
+  expect(detail?.attachments).toHaveLength(1);
+  expect(detail?.events).toHaveLength(1);
+  expect(await readdir(folder)).toHaveLength(1);
 });

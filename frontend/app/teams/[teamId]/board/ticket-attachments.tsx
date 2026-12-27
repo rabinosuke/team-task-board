@@ -15,6 +15,13 @@ function formatSize(bytes: number) {
   return `${Number(size.toFixed(2))} ${mb ? "MB" : "KB"}`;
 }
 
+// 同名でも一覧と確認欄で同じ資料を識別できるようにする。実際の操作には添付IDを使う。
+export function attachmentLabel(files: TicketAttachment[], file: TicketAttachment) {
+  const duplicates = files.filter(item => item.fileName === file.fileName);
+  if (duplicates.length < 2) return file.fileName;
+  return `${file.fileName}（同名の${duplicates.findIndex(item => item.id === file.id) + 1}件目・${file.sizeBytes} B）`;
+}
+
 type Props = {
   teamId: string;
   ticketId: string;
@@ -22,19 +29,24 @@ type Props = {
   saving: boolean;
   notice: { error: boolean; text: string } | null;
   clearNotice: () => void;
+  onCheck?: () => void;
 } & (
-  | { source?: "tickets"; canAdd: boolean; onChange: (change: AttachmentChange) => Promise<void>; onUnavailable?: never }
+  | { source?: "tickets"; canAdd: boolean; onChange: (change: AttachmentChange) => Promise<"retry" | void>; onUnavailable?: never }
   | { source: "requests"; canAdd: false; onChange?: never; onUnavailable: () => void }
 );
 
 export default function TicketAttachments({
-  source, teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange, onUnavailable,
+  source, teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange, onUnavailable, onCheck,
 }: Props) {
   const router = useRouter();
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<AttachmentChange | null>(null);
+  const [selection, setPending] = useState<AttachmentChange | null>(null);
+  const uncertain = useRef(false);
+  const target = selection?.type === "delete"
+    ? attachments.find(file => file.id === selection.attachmentId && file.canDelete) : undefined;
+  const pending = selection?.type === "delete" ? (target ? selection : null) : canAdd ? selection : null;
   const picker = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -44,6 +56,8 @@ export default function TicketAttachments({
   }, [pending]);
 
   function cancelChange() {
+    if (uncertain.current) onCheck?.();
+    uncertain.current = false;
     setPending(null);
     heading.current?.focus({ preventScroll: true });
   }
@@ -64,13 +78,15 @@ export default function TicketAttachments({
       setError(result.message);
       return;
     }
-    setPending({ type: "add", files });
+    uncertain.current = false;
+    setPending({ type: "add", files, operationId: crypto.randomUUID() });
   }
 
   async function confirmChange() {
     if (!pending || busy || !onChange) return;
-    await onChange(pending);
-    cancelChange();
+    // 通信障害時は同じファイルと操作IDで手動再送できるようにする。
+    uncertain.current = await onChange(pending) === "retry";
+    if (!uncertain.current) cancelChange();
   }
 
   // パネルを閉じたあとに、取得中だった別のファイルを保存しない。
@@ -151,6 +167,7 @@ export default function TicketAttachments({
             : `${ATTACHMENT_LABELS} ／ 1件${MAX_ATTACHMENT_MB}MBまで ／ あと${remaining}件`}
         </p>
       )}
+      {selection?.type === "delete" && !target && <p role="status">この資料は削除できなくなりました。</p>}
       {pending && (
         <div
           className="mt-3 rounded-lg border border-slate-300 p-3 text-sm dark:border-slate-600"
@@ -172,7 +189,7 @@ export default function TicketAttachments({
             </>
           ) : (
             <p className="wrap-anywhere">
-              「{attachments.find((file) => file.id === pending.attachmentId)?.fileName}」を削除しますか？
+              「{target && attachmentLabel(attachments, target)}」を削除しますか？
             </p>
           )}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -209,7 +226,7 @@ export default function TicketAttachments({
           {attachments.map((file) => (
             <li key={file.id} className="flex items-start gap-3 py-3">
               <div className="min-w-0 flex-1">
-                <p className="font-medium wrap-anywhere">{file.fileName}</p>
+                <p className="font-medium wrap-anywhere">{attachmentLabel(attachments, file)}</p>
                 <p className="mt-1 flex flex-wrap gap-x-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
                   <span title={`${file.sizeBytes.toLocaleString("ja-JP")} バイト`}>{formatSize(file.sizeBytes)}</span>
                   <span><span className="sr-only">添付者：</span>{file.uploaderName ?? "氏名未取得"}</span>
@@ -218,7 +235,7 @@ export default function TicketAttachments({
               </div>
               <button
                 type="button"
-                aria-label={`${file.fileName}をダウンロード`}
+                aria-label={`${attachmentLabel(attachments, file)}をダウンロード`}
                 title="ダウンロード"
                 disabled={busy || pending !== null}
                 onClick={() => download(file)}
@@ -236,7 +253,7 @@ export default function TicketAttachments({
               {file.canDelete && onChange && (
                 <button
                   type="button"
-                  aria-label={`${file.fileName}を削除`}
+                  aria-label={`${attachmentLabel(attachments, file)}を削除`}
                   disabled={busy || pending !== null}
                   onClick={() => {
                     setError("");

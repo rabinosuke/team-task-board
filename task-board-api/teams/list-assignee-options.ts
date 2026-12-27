@@ -1,5 +1,4 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@team-task-board/db-client";
 
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -9,7 +8,7 @@ import type {
   TicketPermissions,
 } from "@team-task-board/board-contracts/tickets";
 
-import { employees } from "../../platform-api/db/schema/accounts";
+import { memberNames } from "./member-names";
 import { teamMemberships } from "../db/schema/teams";
 import { activeMembershipCondition } from "./active-membership";
 
@@ -36,41 +35,15 @@ export function listActiveAssignees(
   db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
   targetId?: string,
 ) {
-  // 同じ所属テーブルを、本人用と候補者用に分けて使う。
-  const candidate = alias(teamMemberships, "candidate");
-
+  const candidate = memberNames(employee.companyId, teamId);
   return db
-
-    // 担当者の内部IDと氏名を取得する。
-    .select({
-      employeeId: employees.id,
-      fullName: employees.fullName,
-    })
-
-    // チーム所属テーブルを検索する。
+    .select({ employeeId: candidate.id, fullName: candidate.fullName })
     .from(teamMemberships)
-
-    // 本人と同じ会社・同じチームに
-    // 現在所属している人を探す。
-    .innerJoin(
-      candidate,
-      and(
-        eq(candidate.companyId, teamMemberships.companyId),
-        eq(candidate.teamId, teamMemberships.teamId),
-        isNull(candidate.leftAt),
-        targetId ? eq(candidate.employeeId, targetId) : undefined,
-      ),
-    )
-
-    // 候補者の氏名を社員マスタから取得する。
-    .innerJoin(
-      employees,
-      and(
-        eq(employees.companyId, candidate.companyId),
-        eq(employees.id, candidate.employeeId),
-      ),
-    )
-
+    .innerJoin(candidate, and(
+      eq(candidate.companyId, teamMemberships.companyId),
+      isNull(candidate.leftAt),
+      targetId ? eq(candidate.id, targetId) : undefined,
+    ))
     // ログイン本人も対象チームに
     // 現在所属していることを確認する。
     .where(
@@ -81,5 +54,5 @@ export function listActiveAssignees(
     )
 
     // 氏名順に並べる。同姓同名の場合はID順にする。
-    .orderBy(asc(employees.fullName), asc(employees.id));
+    .orderBy(asc(candidate.sortName), asc(candidate.id));
 }

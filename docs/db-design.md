@@ -25,10 +25,10 @@
 | チーム | なし | 検索、採番用の `last_ticket_no` 列だけ更新 |
 | 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
 | チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`approval_status`・`work_status`・`completed_at`・`archived_at`・`updated_at` だけ更新 |
-| チケット履歴 | なし | 登録、[変更履歴と申請履歴に使う8列](#履歴の公開範囲)だけ検索 |
+| チケット履歴 | なし | 登録、[公開・申請履歴と再送判定に使う10列](#履歴の公開範囲)だけ検索 |
 | 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列の検索、削除日時だけ更新 |
 
-[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) では `ticket_attachments.deleted_at` の更新だけを追加した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) では `tickets.archived_at` の更新だけを追加した。[0017](../platform-api/drizzle/0017_grant_ticket_requests.sql) で `tickets.approval_status` の更新と `ticket_events.reason` の参照を追加した。
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) では `ticket_attachments.deleted_at` の更新だけを追加した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) では `tickets.archived_at` の更新だけを追加した。[0017](../platform-api/drizzle/0017_grant_ticket_requests.sql) で `tickets.approval_status` の更新と `ticket_events.reason` の参照を追加した。[0018](../platform-api/drizzle/0018_ticket_operation_keys.sql) で再送判定用の2列と制約を追加し、ボードAPIに2列の参照を許可した。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -193,7 +193,7 @@ erDiagram
 | 承認できる範囲 | `approval_scope` | 区分 | ○ | 初期値は `leaders` |
 | チケットを編集できる範囲 | `edit_scope` | 区分 | ○ | 初期値は `leaders` |
 | 担当済みチケットを引き継げる範囲 | `reassign_scope` | 区分 | ○ | 初期値は `leaders` |
-| 最後に使ったチケット番号 | `last_ticket_no` | 整数 | ○ | 採番案。初期値は0 |
+| 最後に使ったチケット番号 | `last_ticket_no` | 整数 | ○ | 起票・申請時に更新。初期値は0 |
 | 作成日時 | `created_at` | 日時 | ○ | チームを作成した時刻 |
 
 権限範囲の区分は `leaders`（リーダーのみ）、`all_members`（全メンバー）、`selected_members`（リーダーと個別に指定したメンバー）。指定したメンバーはメンバー個別権限に登録する。チームの作成と最初のリーダーの所属登録は同時に確定する。
@@ -244,7 +244,7 @@ erDiagram
 | 更新日時 | `updated_at` | 日時 | ○ | 最終更新時刻 |
 
 - 起票者と担当者は、各社員IDとチームIDの組み合わせで `team_memberships(team_id, employee_id)` を参照する。新しい担当者を登録するときは現在の所属も確認する。
-- 番号はチームごとに採番する。たたき台では、直接起票または申請時にチーム行の番号更新とチケット登録を同時に確定する。承認や再提出でも、内部ID・チケット番号・添付先を引き継ぐ。
+- 番号はチームごとに採番する。直接起票または申請時にチーム行の番号更新とチケット登録を同時に確定する。承認や再提出でも、内部ID・チケット番号・添付先を引き継ぐ。
 - 申請の状態と作業フェーズの組み合わせを制約で守る。「完了」には完了日時が必要。完了以外に戻すと完了日時を空欄にし、変更履歴に移動を残す。
 - ボードへの表示は「承認不要」か「承認済み」で、アーカイブされていないチケットが対象。完了後14日が経過した時点でボードから外す。
 - [完了済み一覧](../task-board-api/tickets/list-completed-tickets.ts)では同じ所属と承認状態を確認し、`work_status = 'done'` を条件とする。期間や `archived_at` では絞り込まず、`completed_at DESC, ticket_no DESC` で取得する。
@@ -258,7 +258,7 @@ erDiagram
 `tickets` は担当者の内部IDだけを `assignee_employee_id` に保存する。氏名は[一覧と詳細の共通検索条件](../task-board-api/tickets/ticket-query-conditions.ts)を使い、その時点の `employees.full_name` を取得する。
 
 1. `tickets` と `team_memberships` を `team_id` で内部結合し、セッションで確認した会社ID・社員IDと一致する本人の有効な所属（`left_at IS NULL`）に限定する。
-2. `employees` を `LEFT JOIN` する。`ON` に `employees.id = tickets.assignee_employee_id` と `employees.company_id = team_memberships.company_id` の両方を指定する。未割当でもチケットを残し、[担当者名を `null` で返す](basic-design.md#ボードでの担当者名の取得)。
+2. [表示名の副問い合わせ](../task-board-api/teams/member-names.ts)を `LEFT JOIN` する。`ON` に担当者の内部IDと会社IDの両方の一致を指定する。未割当でもチケットを残し、[担当者名を `null` で返す](basic-design.md#ボードでの担当者名の取得)。
 3. [マイグレーション0005](../platform-api/drizzle/0005_grant_board_employee_names.sql) は `task_board_api` に結合キー2列と氏名の読み取りだけを許可する。列の権限は会社ごとの行を制限しないため、検索では上記の会社・所属条件を常に適用する。メールアドレスやパスワードハッシュの参照、社員マスタの更新は許可しない。
 
 ### 添付資料 `ticket_attachments`
@@ -275,7 +275,7 @@ erDiagram
 | 添付日時 | `uploaded_at` | 日時 | ○ | 添付一覧に表示 |
 | 削除日時 | `deleted_at` | 日時 | — | 削除・差し替え時に旧ファイルに記録し、承認後も一覧・ダウンロードから除外 |
 
-1ファイル1行。開発環境では、ボードAPIにマウントした `ticket_attachments` ボリュームにファイル本体を保存する。DBには保存先キーを記録する。ファイルはDBのトランザクション外にあるため、添付処理中に失敗した場合は作成済みファイルの削除を試みる。プロセス中断や確定時の障害で残ったファイルの照合は今後の課題。
+1ファイル1行。開発環境では、ボードAPIにマウントした `ticket_attachments` ボリュームにファイル本体を保存する。DBには保存先キーを記録する。ファイルはDBのトランザクション外にあるため、添付処理中に失敗した場合は作成済みファイルの削除を試みる。削除失敗時は失敗件数をログに記録する。プロセス中断や確定時の障害で残ったファイルは、書き込みが終了してから、論理削除済みを含む保存キーと照合する。DBの確定結果が不明な間は実ファイルを削除しない。自動照合・復旧は今後の課題。
 
 [起票後の追加・削除](../task-board-api/tickets/change-ticket-attachments.ts)は対象のチケットを `FOR UPDATE` でロックし、所属と[権限](../task-board-api/teams/get-ticket-permissions.ts)を再確認する。追加時は現在の有効件数と追加件数の合計で5件の上限を判定する。削除時は対象のチケットID・添付ID・削除日時を照合し、リーダー・編集できる添付者本人・`delete_attachment` を個別付与された人に限り、`deleted_at` を記録する。削除後もファイル本体を保持する。
 
@@ -295,8 +295,25 @@ erDiagram
 | 変更前の値 | `before_values` | JSON | — | 操作の種類に応じた変更前の値 |
 | 変更後の値 | `after_values` | JSON | — | 操作の種類に応じた変更後の値 |
 | 理由 | `reason` | 文字列 | 条件付き | 差し戻し・却下で必須 |
+| 操作ID | `operation_id` | UUID | 条件付き | 直接起票・起票申請・公開後の添付追加の再送を判定 |
+| 操作内容のハッシュ | `operation_hash` | 文字列 | 条件付き | 同じ操作IDに別の入力を渡していないか確認 |
 
 チケットの更新と履歴の追加は同時に確定する。差し戻し理由は直近の差し戻し履歴から表示し、再提出後も過去の理由を履歴に残す。
+
+#### 完了後の再開と所属
+
+[ステータス変更](../task-board-api/tickets/change-ticket-status.ts)では、完了から戻す時点で担当者の所属を確認する。脱退済みなら同じトランザクションで `assignee_employee_id` と `completed_at` を空にし、作業状態を更新する。担当解除（変更前の担当者から未割当へ）とステータス変更の履歴を順に記録する。完了時の過去の履歴は変更しない。
+
+所属を外れた社員も申請や履歴の表示に必要なため、[表示名の検索](../task-board-api/teams/member-names.ts)では同じ会社とチームの所属履歴を対象とする。氏名の重複は候補を絞る前に集計する。操作の許可・割り振り候補は有効な所属に限る。表示名用の列や新たなDB権限は追加しない。
+
+#### 再送の判定
+
+1. [操作内容の照合](../task-board-api/tickets/ticket-operation.ts)では、正規化した起票内容または添付先、チーム、操作種別に加え、各ファイルの順序・名前・判定した形式・サイズ・内容を含める。ファイルのSHA-256と、上記の情報を配列として固定順でJSON化した値のSHA-256を使う。計算はトランザクションの外で済ませる。
+2. [起票](../task-board-api/tickets/create-ticket.ts)ではチーム行、[添付追加](../task-board-api/tickets/change-ticket-attachments.ts)ではチケット行をロックする。所属と権限を再確認し、社員IDと操作IDによるトランザクション単位のアドバイザリロックを取得する。対象の異なる同時送信もここで順に処理する。
+3. 同じ社員と操作IDの履歴が既にあれば、新規採番・添付保存・履歴追加を行わない。操作内容が同じ場合は初回の起票結果または現在のチケット詳細を返し、違えば409で拒否する。操作IDは本人確認や権限確認には使わない。
+4. 初回はチケット更新と同じトランザクションで履歴に2列を保存する。ロールバック時は操作IDも確定しない。既存の履歴と他の種類の操作は両列ともNULLとする。再提出・承認の競合は従来どおり `version` で判定する。
+
+[制約](../task-board-api/db/schema/ticket-creation.ts)は両方の値がそろうことを確認する。操作IDがある行には `(actor_employee_id, operation_id)` の部分一意索引を設ける。2列はチケット詳細・申請詳細・公開履歴に返さない。履歴の更新・削除権限は付与しない。
 
 #### 履歴の公開範囲
 
@@ -314,11 +331,11 @@ erDiagram
 - **申請詳細**　直接起票を除き、`created_by_employee_id` が本人、または現在のチームで承認権限がある場合に限る。`approval_scope` が `leaders` ならリーダー、`selected_members` ならリーダーと承認を個別に許可された人、`all_members` なら全員に権限がある。過去の承認者であることは閲覧条件にしない。
 - **再提出時の保存**　[現在の起票処理](../task-board-api/tickets/create-ticket.ts)が `after_values` に保存するのはID・番号・申請状態・作業フェーズだけ。再提出時はタイトル・説明・期限を上書きする前に元の値を読み、修正前後の値を `before_values` と `after_values` に記録する。記録のない過去の値は推測しない。
 
-**履歴の参照権限**　0011で `id`、`ticket_id`、`actor_employee_id`、`event_type`、`occurred_at` の5列、0012で `before_values`・`after_values` を追加した。0017で `reason` の参照を追加した。理由は[申請詳細](../task-board-api/requests/read-requests.ts)の差し戻し・却下でのみ返す。列の権限は全行に及ぶため、[履歴取得](../task-board-api/tickets/list-ticket-events.ts)で操作種別を限定し、通常の詳細には担当変更時の氏名、編集した項目名、変更前後のステータスだけをJSONから取り出して返す。
+**履歴の参照権限**　0011で `id`、`ticket_id`、`actor_employee_id`、`event_type`、`occurred_at` の5列、0012で `before_values`・`after_values` を追加した。0017で `reason`、0018で `operation_id` と `operation_hash` の参照を追加した。理由は[申請詳細](../task-board-api/requests/read-requests.ts)の差し戻し・却下でのみ返す。列の権限は全行に及ぶため、[履歴取得](../task-board-api/tickets/list-ticket-events.ts)で操作種別を限定し、通常の詳細には担当変更時の氏名、編集した項目名、変更前後のステータスだけをJSONから取り出して返す。
 
 **申請の保存**　[申請の権限判定](../task-board-api/requests/request-access.ts)では申請者本人か、現在の承認範囲と個別権限 `approve` を確認する。[更新処理](../task-board-api/requests/change-request.ts)で対象行をロックし、画面取得時の `updated_at`（マイクロ秒単位）、状態、所属、権限を照合する。状態の変更、添付の差し替えと履歴は同じトランザクションで確定する。承認時はタイトル・説明・期限を `approved` の `after_values` に保存し、その後に通常のチケットを編集しても申請時の内容を確認できるようにする。承認後に追加した作業資料はチケット詳細で扱う。
 
-**ステータス変更の保存**　[更新処理](../task-board-api/tickets/change-ticket-status.ts)は公開済みの対象チケットを `FOR UPDATE` でロックする。現在の担当者、リーダー、`change_status` の個別権限を持つメンバーに許可する。表示時の列と担当者が一致したときだけ作業フェーズを更新し、完了時に `completed_at` をDBの現在時刻に設定する。完了から戻すときは `NULL` にする。担当者は変更しない。変更前後の `workStatus` を `status_changed` として同じトランザクションで記録する。
+**ステータス変更の保存**　[更新処理](../task-board-api/tickets/change-ticket-status.ts)は公開済みの対象チケットを `FOR UPDATE` でロックする。現在の担当者、リーダー、`change_status` の個別権限を持つメンバーに許可する。表示時の列と担当者が一致したときだけ作業フェーズを更新し、完了時に `completed_at` をDBの現在時刻に設定する。完了から戻すときは `NULL` にする。[再開時に脱退者の担当を解除する場合](#完了後の再開と所属)を除き、担当者は変更しない。変更前後の `workStatus` を `status_changed` として同じトランザクションで記録する。
 
 **編集の保存**　[編集処理](../task-board-api/tickets/edit-ticket.ts)は公開済みの対象行を `FOR UPDATE` でロックする。`edit_scope` が `leaders` ならリーダー、`selected_members` ならリーダーと `edit` の個別権限を持つメンバー、`all_members` なら全メンバーが編集できる。表示時の3項目と一致する場合に限り、変更のある項目の旧値・新値を `before_values`・`after_values` に記録する。更新と `edited` の記録は同じトランザクションで確定し、変更がなければどちらも行わない。
 
@@ -388,7 +405,7 @@ erDiagram
 | 却下する | 却下 `rejected` | 空欄 |
 | 作業を始める・終える | 承認不要または承認済み | 作業中 `in_progress` または完了 `done` |
 
-承認・差し戻し・取り下げ・却下は「承認待ち」の申請を対象とし、再提出は「差し戻し」の申請を対象とする。承認では申請状態と作業フェーズを同時に更新する。操作時は現在の状態・所属・権限を確認し、申請者自身による承認を防ぐ。承認前の申請と添付は申請者本人と承認権限を持つ人が確認できる。チームを外れた人の承認待ち申請も、承認担当者の一覧に残る。
+承認・差し戻し・取り下げは「承認待ち」の申請を対象とし、再提出は「差し戻し」の申請を対象とする。承認権限者による却下は、申請者が脱退した「承認待ち」「差し戻し」に限る。理由と操作社員を履歴に残す。承認では申請状態と作業フェーズを同時に更新する。操作時は現在の状態・所属・権限を確認し、申請者自身による承認を防ぐ。承認前の申請と添付は申請者本人と承認権限を持つ人が確認できる。チームを外れた人の承認待ち申請も、承認担当者の一覧に残る。
 
 ## 保存時に守る条件
 
@@ -397,7 +414,7 @@ erDiagram
 | 会社・チームへのアクセス | 対象データとログイン中の社員の会社を照合する。チームでの操作は現在の所属と権限を確認する |
 | メンバーを外す・役割を変える | チームから外す前に未着手・作業中の担当チケットを引き継ぐ。チームから外す場合も役割を変更する場合も、リーダーが1人以上残ることを確認して保存する |
 | 未割当を引き受ける | 更新時点でも未割当の場合に担当者を設定する。同時に操作された場合も担当者は1人 |
-| 担当者・ステータスを変更する | 担当変更では作業フェーズと完了日時を保つ。ステータス変更では担当者を保つ。該当する操作の権限を確認し、更新と履歴の追加を同時に確定する |
+| 担当者・ステータスを変更する | 担当変更では作業フェーズと完了日時を保つ。ステータス変更では担当者を保つ。完了後に担当者が脱退した場合の再開のみ未割当に戻す。該当する操作の権限を確認し、更新と履歴の追加を同時に確定する |
 | 添付を追加する | 保存時点の有効な添付件数で上限を確認する |
 | 一覧を取得する | ボードはチームと作業フェーズ、申請一覧はチームと申請状態や申請者を条件に使う。履歴と添付は対象チケットの閲覧条件を確認し、履歴は操作種別、添付は削除日時でも絞る |
 

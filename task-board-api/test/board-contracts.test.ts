@@ -433,3 +433,14 @@ test("詳細の項目不足や不正な番号・フェーズ・説明を拒否�
     expect(() => readTicketDetail({ ticket: { ...detail, ...change } })).toThrow();
   }
 });
+
+test("同じ列・別の列の重複IDを拒否する", () => {
+  const ticket = {
+    id: randomUUID(), title: "確認", workStatus: "todo" as const,
+    canChangeStatus: true, hasAttachments: false, assigneeEmployeeId: null, assigneeName: null, dueDate: null,
+  };
+  for (const workStatus of ["todo", "done"] as const) {
+    const columns = buildBoardColumns([ticket, { ...ticket, workStatus }]);
+    expect(() => readBoard({ team: boardTeam, columns })).toThrow("重複");
+  }
+});

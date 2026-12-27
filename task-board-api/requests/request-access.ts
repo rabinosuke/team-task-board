@@ -1,3 +1,4 @@
+import { allowsScope } from "../teams/permission-scope";
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -22,10 +23,10 @@ export async function requestAccess(db: Reader, employee: EmployeeIdentity, team
     .where(and(activeMembershipCondition(employee), eq(teams.id, teamId)));
   if (!member) return null;
   const leader = member.role === "leader";
-  const canReview = leader || member.scope === "all_members" || (member.scope === "selected_members" && member.approve);
+  const canReview = allowsScope(leader, member.scope, member.approve);
   const mine = eq(tickets.createdByEmployeeId, employee.employeeId);
   return {
-    canReview,
+    canReview, teamId, companyId: employee.companyId,
     canAssign: leader || member.assign,
     visible: and(eq(tickets.teamId, teamId), ne(tickets.approvalStatus, "not_required"), canReview ? undefined : mine),
     applicant: and(eq(applicant.teamId, teamId), eq(applicant.companyId, employee.companyId),

@@ -160,3 +160,27 @@ dbTest("対象外・権限なし・不正な変更を拒否し、同じ列への
   }
   expect(await getTicketDetail(viewer, teamId, id)).toMatchObject({ workStatus: "todo", events: [] });
 });
+
+dbTest("脱退した担当者の完了分は再開と同時に未割当にして、解除も履歴に残す", async ({ setupDb, board }) => {
+  const { employeeA, employeeB, companyId, developmentTeam: { id: teamId } } = board;
+  await setupDb.insert(teamMemberships).values({
+    teamId, companyId, employeeId: employeeB.id, role: "member", leftAt: new Date(),
+  });
+  login(employeeA);
+  for (const next of ["todo", "in_progress"] as const) {
+    const id = await addTicket(setupDb, teamId, employeeA, {
+      ticketNo: next === "todo" ? 1 : 2, workStatus: "done", completedAt: new Date(), assigneeEmployeeId: employeeB.id,
+    });
+    const update = () => patch(teamId, id, change("done", next, employeeB.id));
+    const result = await update();
+    expect(result.status).toBe(200);
+    expect(readTicketDetail(await result.json())).toMatchObject({
+      workStatus: next, assigneeEmployeeId: null, assigneeName: null,
+      events: [
+        { eventType: "unassigned", beforeAssigneeName: employeeB.fullName, afterAssigneeName: null },
+        { eventType: "status_changed", beforeWorkStatus: "done", afterWorkStatus: next },
+      ],
+    });
+    expect((await update()).status).toBe(409);
+  }
+});

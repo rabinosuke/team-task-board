@@ -1,3 +1,4 @@
+import { invalidOperation } from "../../../../../tickets/ticket-operation";
 import { isUuid } from "@team-task-board/validation";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentEmployee } from "../../../../../platform/get-current-employee";
@@ -59,6 +60,9 @@ export async function POST(
       });
     }
 
+    const operationId = request.headers.get("Idempotency-Key");
+    if (!isUuid(operationId)) return reply(400, { message: invalidOperation });
+
     // 4. 画面のfetchで送ったFormDataを受け取る。
     const formData = await request.formData().catch(() => null);
 
@@ -96,6 +100,7 @@ export async function POST(
       teamId,
       input.value,
       permissions,
+      operationId,
     );
 
     // 登録できなかった場合はエラーを返す。
@@ -106,9 +111,9 @@ export async function POST(
     }
 
     // 7. 登録が完了したらチケットの情報を画面に返す。
-    return reply(201, {
-      ticket: result.ticket,
-    });
+    const response = reply(201, { ticket: result.ticket });
+    if (result.replayed) response.headers.set("Idempotency-Replayed", "true");
+    return response;
 
   } catch {
     // 認証先やDBなどで障害が発生した場合。

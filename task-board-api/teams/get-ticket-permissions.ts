@@ -1,3 +1,4 @@
+import { allowsScope } from "./permission-scope";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { getDb } from "@team-task-board/db-client";
 import { and, eq } from "drizzle-orm";
@@ -128,11 +129,7 @@ export async function getTicketActionPermissions(
   const assigned = !ticket.archivedAt && ticket.assigneeEmployeeId !== null;
 
   // 編集と引き継ぎはそれぞれ独立した3段階の設定を持つ。
-  function allowed(scope: typeof teams.$inferSelect.editScope, granted: boolean) {
-    return leader || scope === "all_members" || (scope === "selected_members" && granted);
-  }
-
-  const canEdit = !ticket.archivedAt && allowed(member.editScope, member.edit);
+  const canEdit = !ticket.archivedAt && allowsScope(leader, member.editScope, member.edit);
   return {
     canEdit,
     // アーカイブ中も同じ権限で解除できる。
@@ -144,7 +141,7 @@ export async function getTicketActionPermissions(
     assignment: {
       canClaim: unassigned && member.selfAssignEnabled,
       canAssign: unassigned && (leader || member.assign),
-      canReassign: assigned && allowed(member.reassignScope, member.reassign),
+      canReassign: assigned && allowsScope(leader, member.reassignScope, member.reassign),
       canUnassign: assigned && (leader || member.unassign),
     },
   };

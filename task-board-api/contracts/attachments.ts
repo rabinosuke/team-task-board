@@ -74,3 +74,12 @@ export function checkAttachments(files: File[]) {
   }
   return { ok: true, attachments } as const;
 }
+
+// multipartのファイル名では引用符と文字列「%22」が同じ値になるため、明示した場合だけ復号する。
+export function setAttachments(form: FormData, files: File[]) {
+  form.delete("attachments");
+  form.delete("fileNameEncoding");
+  if (!files.length) return;
+  form.set("fileNameEncoding", "uri-v1");
+  for (const file of files) form.append("attachments", file, encodeURIComponent(file.name));
+}

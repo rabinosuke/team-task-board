@@ -1,0 +1,61 @@
+# compose.yaml と併用。独立したプロジェクト名を指定し、開発DBや作業中の .next を共有しない。
+x-web: &web
+  volumes: !override
+    - browser_build:/app
+  command: ["pnpm", "run", "start", "--hostname", "0.0.0.0"]
+  depends_on: !override
+    test-db:
+      condition: service_healthy
+  pull_policy: never
+
+services:
+  browser-build:
+    image: team-task-board-frontend
+    pull_policy: never
+    working_dir: /app
+    cpus: 2
+    volumes:
+      - .:/source:ro
+      - browser_build:/app
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+    command:
+      - bash
+      - -ec
+      - |
+        set -o pipefail
+        tar -C /source --exclude='.env*' --exclude=.next --exclude='*.tsbuildinfo' --exclude='.DS_Store' \
+          -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json node_modules packages frontend platform-api task-board-api | tar -xf -
+        for app in platform-api task-board-api frontend; do
+          (cd "$$app" && pnpm run build)
+        done
+
+  frontend:
+    <<: *web
+    working_dir: /app/frontend
+
+  platform-api:
+    <<: *web
+    working_dir: /app/platform-api
+    environment:
+      PGHOST: test-db
+      PGDATABASE: task_board_test
+      PGUSER: test_app
+      PGPASSWORD: test_app_password
+
+  task-board-api:
+    <<: *web
+    working_dir: /app/task-board-api
+    environment:
+      PGHOST: test-db
+      PGDATABASE: task_board_test
+      PGUSER: task_board_api
+      PGPASSWORD: test_board_password
+      TICKET_ATTACHMENT_DIR: /tmp
+
+  nginx:
+    ports: !override
+      - "127.0.0.1:3407:8080"
+
+volumes:
+  browser_build:

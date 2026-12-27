@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { ATTACHMENT_ACCEPT, checkAttachments } from "@team-task-board/board-contracts/attachments";
+import { checkTicketContent, MAX_CONTENT_BYTES } from "@team-task-board/board-contracts/tickets";
+import { ATTACHMENT_ACCEPT, setAttachments, checkAttachments } from "@team-task-board/board-contracts/attachments";
 import { validateTicket } from "./validate-ticket";
 
 function validate(files: (File | string)[]) {
@@ -59,4 +60,26 @@ test("拡張子だけ合っていても内容が異なる添付はAPIで拒否�
     expect(checkAttachments([file]).ok).toBe(true);
     expect(await validate([file])).toMatchObject({ ok: false, status: 400 });
   }
+});
+
+test("名前に引用符や%22があっても、3種類のアップロードで使う共通形式では区別できる", async () => {
+  const form = new FormData();
+  form.set("title", "ファイル名");
+  const names = ['企画"初版".txt', "企画%22初版%22.txt", "資料100%.txt"];
+  setAttachments(form, names.map(name => new File(["本文"], name)));
+  const restored = await new Request("http://localhost/", { method: "POST", body: form }).formData();
+  const result = await validateTicket(restored, { mode: "direct", canAssign: false });
+  if (!result.ok) throw new Error(result.message);
+  expect(result.value.attachments.map(item => item.file.name)).toEqual(names);
+  form.set("attachments", new File(["本文"], "folder%2Fname.txt"));
+  expect((await validateTicket(form, { mode: "request", canAssign: false })).ok).toBe(false);
+});
+
+test("本文の上限はUTF-8バイトで測る。改行形式で合否を変えず、既存の長い本文は短縮可能", () => {
+  const valid = { title: "あ", description: "a".repeat(MAX_CONTENT_BYTES - 6) + "\nb", dueDate: null };
+  const over = { ...valid, description: valid.description + "!" };
+  expect(checkTicketContent(valid).ok).toBe(true);
+  expect(checkTicketContent({ ...valid, description: valid.description.replace("\n", "\r\n") }).ok).toBe(true);
+  expect(checkTicketContent(over).ok).toBe(false);
+  expect(checkTicketContent(over, { ...over, description: over.description + "!" }).ok).toBe(true);
 });

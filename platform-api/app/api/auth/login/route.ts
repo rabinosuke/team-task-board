@@ -1,9 +1,14 @@
+import { authResponse } from "@/platform/auth/auth-response";
 import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
 import { NextResponse } from "next/server";
 import { authenticateEmployee } from "@/platform/auth/authenticate-employee";
 import { createEmployeeSession } from "@/platform/auth/create-employee-session";
 
-export async function POST(request: Request) {
+export function POST(request: Request) {
+  return authResponse(() => login(request));
+}
+
+async function login(request: Request) {
   let body: unknown;
 
   try {

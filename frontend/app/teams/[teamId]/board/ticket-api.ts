@@ -1,3 +1,4 @@
+import { setAttachments } from "@team-task-board/board-contracts/attachments";
 import {
   readCreatedTicket, readTicketDetail, type ArchiveChange, type AssignmentChange, type StatusChange,
   type TicketDetail, type TicketEdit, type WorkStatus,
@@ -26,9 +27,11 @@ function errorMessage(status: number, body: unknown) {
 }
 
 // 送信結果の読み取りまでを担当し、パネルの開閉はフォーム側で行う。
-export async function sendCreateTicketRequest(teamId: string, formData: FormData) {
+export async function sendCreateTicketRequest(teamId: string, formData: FormData, operationId: string) {
   const response = await fetch(`/api/teams/${encodeURIComponent(teamId)}/tickets`, {
     method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    signal: AbortSignal.timeout(60000),
     body: formData,
   });
 
@@ -42,7 +45,7 @@ export async function sendCreateTicketRequest(teamId: string, formData: FormData
     } as const;
   }
 
-  return { ok: true, ticket: readCreatedTicket(body) } as const;
+  return { ok: true, replayed: response.headers.get("Idempotency-Replayed") === "true", ticket: readCreatedTicket(body) } as const;
 }
 
 export function ticketUrl(teamId: string, ticketId: string, source: "tickets" | "requests" = "tickets") {
@@ -50,8 +53,8 @@ export function ticketUrl(teamId: string, ticketId: string, source: "tickets" | 
 }
 
 // 取得・担当変更・編集で、添付と履歴を含む詳細と、選択したIDの一致を確認する。
-async function readSelectedTicket(response: Response, ticketId: string) {
-  const ticket = readTicketDetail(await response.json());
+function readSelectedTicket(body: unknown, ticketId: string) {
+  const ticket = readTicketDetail(body);
   if (ticket.id !== ticketId) throw new Error("チケットIDが一致しません");
   return ticket;
 }
@@ -73,7 +76,7 @@ export async function fetchTicketDetail(
     return { ok: false, status: response.status } as const;
   }
 
-  return { ok: true, ticket: await readSelectedTicket(response, ticketId) } as const;
+  return { ok: true, ticket: readSelectedTicket(await response.json(), ticketId) } as const;
 }
 
 // 保存時と競合時はどちらも、最新の詳細を受け取る。
@@ -122,11 +125,11 @@ async function patchTicket(
     return { status: response.status, ticket: null };
   }
 
-  return { status: response.status, ticket: await readSelectedTicket(response, ticketId) };
+  return { status: response.status, ticket: readSelectedTicket(await response.json(), ticketId) };
 }
 
 export type AttachmentChange =
-  | { type: "add"; files: File[] }
+  | { type: "add"; files: File[]; operationId: string }
   | { type: "delete"; attachmentId: string };
 
 export async function sendAttachmentChange(teamId: string, ticketId: string, change: AttachmentChange) {
@@ -135,16 +138,18 @@ export async function sendAttachmentChange(teamId: string, ticketId: string, cha
   let response: Response;
   if (change.type === "add") {
     const body = new FormData();
-    for (const file of change.files) body.append("attachments", file);
-    response = await fetch(url, { method: "POST", body, signal });
+    setAttachments(body, change.files);
+    response = await fetch(url, {
+      method: "POST", headers: { "Idempotency-Key": change.operationId }, body, signal,
+    });
   } else {
     response = await fetch(`${url}/${encodeURIComponent(change.attachmentId)}`, { method: "DELETE", signal });
   }
-  if (response.status === 200 || response.status === 409) {
-    return { status: response.status, ticket: await readSelectedTicket(response, ticketId) };
-  }
   const body: unknown = await response.json().catch(() => null);
-  const message = response.status === 400 || response.status === 413
+  if (response.status === 200 || (response.status === 409 && body && typeof body === "object" && "ticket" in body)) {
+    return { status: response.status, replayed: response.headers.get("Idempotency-Replayed") === "true", ticket: readSelectedTicket(body, ticketId) };
+  }
+  const message = response.status === 400 || response.status === 413 || response.status === 409
     ? errorMessage(response.status, body) : null;
   return { status: response.status, ticket: null, message };
 }

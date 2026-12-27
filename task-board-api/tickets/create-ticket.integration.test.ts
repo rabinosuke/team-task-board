@@ -40,7 +40,7 @@ afterEach(() => {
 // ブラウザが送るのと同じ形式のFormDataを用意し、起票APIに渡す。
 async function postTicket(
   teamId: string,
-  options: { assignee?: string; file?: File; title?: string; expectedMode?: "direct" | "request" } = {},
+  options: { key?: string; assignee?: string; file?: File; title?: string; expectedMode?: "direct" | "request" } = {},
 ) {
   const form = new FormData();
   form.set("title", options.title ?? "テスト起票");
@@ -50,7 +50,7 @@ async function postTicket(
 
   const request = new NextRequest(`http://board/api/teams/${teamId}/tickets`, {
     method: "POST",
-    headers: { Cookie: "task_board_employee_session=sample" },
+    headers: { Cookie: "task_board_employee_session=sample", "Idempotency-Key": options.key ?? randomUUID() },
     body: form,
   });
 
@@ -294,4 +294,36 @@ dbTest("表示時の申請と直接起票を勝手に切り替えず、両方向
   const toDirect = await postTicket(teamId, { expectedMode: "request" });
   expect(toDirect.status).toBe(409);
   await expectNoTicket(setupDb, teamId);
+});
+
+dbTest("同じ起票を同時送信・再送しても採番と添付は1回。入力やファイルが異なる再利用は拒否", async ({ board, setupDb, folder }) => {
+  const { employeeA, developmentTeam: { id: teamId } } = board;
+  login(employeeA);
+  const key = randomUUID();
+  const send = (text = "初版") => postTicket(teamId, { key, file: new File([text], "資料.txt") });
+  const responses = await Promise.all([send(), send()]);
+  responses.push(await send());
+  const results = await Promise.all(responses.map(r => r.json()));
+  expect(responses.map(r => r.status)).toEqual([201, 201, 201]);
+  expect(results[1]).toEqual(results[0]);
+  expect(results[2]).toEqual(results[0]);
+  expect(responses.filter(r => r.headers.get("Idempotency-Replayed") === "true")).toHaveLength(2);
+  expect((await send("別版")).status).toBe(409);
+  expect((await postTicket(teamId, { key, title: "別の起票" })).status).toBe(409);
+  expect((await postTicket(teamId, { key: "invalid" })).status).toBe(400);
+  expect(await readdir(folder)).toHaveLength(1);
+  const rows = await setupDb.select().from(tickets).where(eq(tickets.teamId, teamId));
+  expect(rows).toHaveLength(1);
+  expect((await postTicket(teamId)).status).toBe(201);
+  const [team] = await setupDb.select().from(teams).where(eq(teams.id, teamId));
+  expect(team.lastTicketNo).toBe(2);
+});
+
+dbTest("起票申請の再送も同じチケットに戻る", async ({ board, setupDb }) => {
+  const teamId = await addTeam(setupDb, board.employeeA, board.employeeB, "approval_required");
+  login(board.employeeB);
+  const key = randomUUID();
+  const initial = await postTicket(teamId, { key });
+  expect(initial.status).toBe(201);
+  expect(await (await postTicket(teamId, { key })).json()).toEqual(await initial.json());
 });

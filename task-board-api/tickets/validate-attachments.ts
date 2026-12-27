@@ -9,10 +9,23 @@ export async function validateAttachments(form: FormData) {
     return { ok: false, status: 400, message } as const;
   }
 
-  const files = form.getAll("attachments");
+  const entries = form.getAll("attachments");
 
-  if (!files.every((entry) => typeof entry !== "string")) {
+  if (!entries.every((entry) => typeof entry !== "string")) {
     return invalid("添付資料をファイルで送信してください。");
+  }
+
+  const encoding = form.getAll("fileNameEncoding");
+  if (encoding.length > 1 || (encoding.length && encoding[0] !== "uri-v1")) {
+    return invalid("添付資料のファイル名の形式が正しくありません。");
+  }
+  let files: File[];
+  try {
+    files = encoding.length ? entries.map(file =>
+      new File([file], decodeURIComponent(file.name), { type: file.type }),
+    ) : entries;
+  } catch {
+    return invalid("添付資料のファイル名が正しくありません。");
   }
 
   // 画面の検査を通らない送信にも、同じ上限と形式を適用する。

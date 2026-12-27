@@ -23,7 +23,11 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
   ];
   const current = tabs.find(t => t.label === tab) ?? tabs[0];
 
-  useLayoutEffect(() => () => setSelected(null), []);
+  useLayoutEffect(() => () => {
+    setSelected(null);
+    setTab(canReview ? "承認待ち" : "自分の申請");
+    opener.current = null;
+  }, [canReview]);
 
   function close() {
     setSelected(null);
@@ -85,7 +89,7 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
           </ul>
         )}
       </section>
-      {selected && <RequestPanel key={selected} teamId={team.teamId} id={selected} onClose={close} />}
+      {selected && <RequestPanel key={selected} viewerEmployeeId={team.viewerEmployeeId} teamId={team.teamId} id={selected} onClose={close} />}
     </>
   );
 }

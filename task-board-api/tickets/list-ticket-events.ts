@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { ASSIGNMENT_EVENTS, EDIT_FIELDS, isTicketEventType, isWorkStatus, type TicketEvent } from "@team-task-board/board-contracts/tickets";
-import { getDb } from "@team-task-board/db-client";
-import { employees } from "../../platform-api/db/schema/accounts";
+import type { getDb } from "@team-task-board/db-client";
+import { memberNames } from "../teams/member-names";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketEvents } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
@@ -13,9 +13,11 @@ export async function listTicketEvents(
   employee: EmployeeIdentity,
   teamId: string,
   ticketId: string,
+  db: Pick<ReturnType<typeof getDb>, "select">,
 ): Promise<TicketEvent[]> {
   const conditions = ticketQueryConditions(employee, teamId);
-  const rows = await getDb()
+  const employees = memberNames(employee.companyId, teamId, "actors");
+  const rows = await db
     .select({
       eventType: ticketEvents.eventType,
       actorName: employees.fullName,

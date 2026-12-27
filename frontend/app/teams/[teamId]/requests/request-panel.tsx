@@ -15,14 +15,23 @@ const saved = {
   resubmit: "再提出しました。承認待ちです。",
   withdraw: "取り下げました。「自分の申請」で確認できます。",
 };
-type Props = { teamId: string; id: string; onClose: () => void };
+type Props = { viewerEmployeeId: string; teamId: string; id: string; onClose: () => void };
 
-export default function RequestPanel({ teamId, id, onClose }: Props) {
+export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: Props) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<FormData | null>(null);
+  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
+
+  function close() {
+    if (saving) return;
+    // モーダルを閉じて背面のフォーカス禁止を解除してから、一覧側へ戻す。
+    dialog.current?.close();
+    onClose();
+  }
   const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
   const reason = detail?.events.findLast(event => event.eventType === detail.status)?.reason;
 
@@ -37,7 +46,10 @@ export default function RequestPanel({ teamId, id, onClose }: Props) {
     const { signal } = controller;
     requestDetail(teamId, id, signal).then(result => {
       if (signal.aborted) return;
-      if (result.detail) setDetail(result.detail);
+      if (result.detail) {
+        setDetail(result.detail);
+        setSavedWithoutDetail(false);
+      }
       else if (result.status === 401) router.replace("/login");
       else {
         setNotice({ error: true, message: result.message });
@@ -62,7 +74,15 @@ export default function RequestPanel({ teamId, id, onClose }: Props) {
     setNotice(null);
     try {
       const result = await requestDetail(teamId, id, input);
-      if (result.detail) {
+      if (!dialog.current?.open) return;
+      if (result.status === 204) {
+        setDraft(null);
+        setSavedWithoutDetail(true);
+        setDetail(null);
+        setNotice({ error: false, message: "保存しました。最新の申請を再読み込みしてください。" });
+        router.refresh();
+      } else if (result.detail) {
+        setDraft(result.status === 409 && input instanceof FormData ? input : null);
         setDetail(result.detail);
         setNotice(result.status === 409
           ? { error: true, message: "申請が更新されています。最新の内容を確認してください。" }
@@ -78,6 +98,7 @@ export default function RequestPanel({ teamId, id, onClose }: Props) {
         setNotice({ error: true, message: result.message });
       }
     } catch {
+      if (!dialog.current?.open) return;
       setNotice({ error: true, message: "保存結果を確認できませんでした。再送する前に一覧を更新してください。" });
     } finally {
       setSaving(false);
@@ -87,15 +108,16 @@ export default function RequestPanel({ teamId, id, onClose }: Props) {
 
   return (
     <dialog ref={dialog} aria-label="申請詳細"
-      onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
+      onCancel={event => { event.preventDefault(); close(); }}
       className="m-0 ml-auto h-dvh max-h-none w-full max-w-lg overscroll-contain bg-white px-5 pb-8 text-slate-900 backdrop:bg-black/40 sm:px-6 dark:bg-slate-950 dark:text-slate-100">
       <div className="sticky top-0 z-10 mb-5 flex items-center justify-between gap-3 border-b border-slate-200 bg-white py-4 dark:border-slate-700 dark:bg-slate-950">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-bold">申請詳細</h2>
           {detail && <StatusBadge status={detail.status} />}
         </div>
-        <button type="button" onClick={onClose} disabled={saving} className="cursor-pointer rounded-md border border-slate-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-slate-600">閉じる</button>
+        <button type="button" onClick={close} disabled={saving} className="cursor-pointer rounded-md border border-slate-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-slate-600">閉じる</button>
       </div>
+      {savedWithoutDetail && (!notice || notice.error) && <p role="status">保存しました。</p>}
       {!detail && !notice && <p role="status">申請を読み込み中…</p>}
       {notice && (
         <div role={notice.error ? "alert" : "status"}
@@ -130,7 +152,18 @@ export default function RequestPanel({ teamId, id, onClose }: Props) {
           </div>
           <TicketAttachments source="requests" teamId={teamId} ticketId={id}
             attachments={detail.attachments} canAdd={false} onUnavailable={unavailable} saving={saving} notice={null} clearNotice={() => setNotice(null)} />
-          <RequestActions key={detail.version} detail={detail} saving={saving} save={save} />
+          {draft && (
+            <details className="rounded-lg border p-3 text-sm" open>
+              <summary>再提出されなかった入力内容</summary>
+              <p className="mt-2">{String(draft.get("title"))}</p>
+              <p className="whitespace-pre-wrap">{String(draft.get("description") || "説明なし")}</p>
+              <p>{String(draft.get("dueDate") || "期限なし")}</p>
+              {draft.getAll("attachments").map((file, i) => file instanceof File &&
+                <p key={i}>追加予定　{file.name}（{file.size} B）</p>)}
+              <p>削除予定　{draft.getAll("remove").length}件。最新の資料と照合してください。</p>
+            </details>
+          )}
+          <RequestActions draft={draft} viewerEmployeeId={viewerEmployeeId} key={detail.version} detail={detail} saving={saving} save={save} />
           <RequestHistory events={detail.events} />
         </div>
       )}

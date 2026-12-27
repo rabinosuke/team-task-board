@@ -1,8 +1,10 @@
 // ブラウザ側でボタン操作やパネルの開閉を扱えるようにする。
 "use client";
 // HTMLのdialog要素をJavaScriptから操作するために使う。
-import { useId, useRef, useState } from "react";
+import { useLayoutEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { readTicketForm } from "./read-ticket-form";
+import AssigneeOptions from "./assignee-options";
 import TicketContentFields from "./ticket-content-fields";
 import { sendCreateTicketRequest } from "./ticket-api";
 import { matchesAssignee, type AssigneeFilter } from "./board-view";
@@ -12,7 +14,6 @@ import {
   ATTACHMENT_LABELS,
   MAX_ATTACHMENT_MB,
   MAX_ATTACHMENTS,
-  checkAttachments,
 } from "@team-task-board/board-contracts/attachments";
 
 // 担当者候補の型を読み込む。
@@ -38,6 +39,14 @@ type TicketFormProps = {
   filter: AssigneeFilter;
 };
 
+function resetInputs(form: HTMLFormElement | null) {
+  if (!form) return;
+  form.reset();
+  for (const input of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+    input.setCustomValidity("");
+  }
+}
+
 // チケットの新規起票に使用する画面部品。
 export default function TicketForm({
   teamId,
@@ -60,9 +69,84 @@ export default function TicketForm({
   const [errorMessage, setErrorMessage] = useState("");
   // 成功メッセージはパネルを閉じた後もボード上に表示する。
   const [notice, setNotice] = useState<
-    { pending: true } | { pending: false; assigneeEmployeeId: string | null } | null
+    { pending: true; replayed: boolean } | { pending: false; replayed: boolean; assigneeEmployeeId: string | null } | null
   >(null);
   const isRequest = mode === "request";
+  const formRef = useRef<HTMLFormElement>(null);
+  const operationId = useRef<string | null>(null);
+
+  // Next.js が画面を隠して保持した場合も、フォームと進行中の応答を次の表示に持ち込まない。
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    const form = formRef.current;
+    const panel = panelRef.current;
+    const atOpen = generation.current;
+    return () => {
+      generation.current = atOpen + 1;
+      operationId.current = null;
+      panel?.close();
+      resetInputs(form);
+      setIsSubmitting(false);
+      setErrorMessage("");
+      setNotice(null);
+    };
+  }, []);
+
+  // キャンセル・×・Esc・保存成功で同じ初期化を行う。失敗時は入力と操作IDを残す。
+  function closeForm() {
+    resetInputs(formRef.current);
+    operationId.current = null;
+    setErrorMessage("");
+    panelRef.current?.close();
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    // 自動送信を止め、フォーム内の入力欄を取得する。
+    event.preventDefault();
+    if (isSubmitting) return;
+    const form = event.currentTarget;
+    const formData = readTicketForm(form, mode);
+    if (!formData) return;
+
+    // 同じパネルの再送は同じ操作として扱う。
+    const current = generation.current;
+    setIsSubmitting(true);
+    setErrorMessage("");
+
+    try {
+      // チームIDと入力内容を渡し、APIの応答を待つ。
+      operationId.current ??= crypto.randomUUID();
+      const response = await sendCreateTicketRequest(teamId, formData, operationId.current);
+
+      if (generation.current !== current) return;
+      // APIがエラーを返した場合は処理を終了する。
+      if (!response.ok) {
+        setErrorMessage(response.message);
+        if (response.status === 401) router.replace("/login");
+        return;
+      }
+
+      closeForm();
+
+      // 起票後も絞り込みは変えず、表示されないときはその理由を案内する。
+      const assignee = formData.get("assigneeEmployeeId");
+      setNotice(response.ticket.approvalStatus === "pending"
+        ? { pending: true, replayed: response.replayed }
+        : { pending: false, replayed: response.replayed, assigneeEmployeeId: typeof assignee === "string" && assignee ? assignee : null });
+
+      // ボードの表示を更新する。
+      router.refresh();
+
+    } catch {
+      if (generation.current !== current) return;
+      // 通信失敗や応答形式の不備で、保存済みか判断できない場合。
+      setErrorMessage("送信結果が不明です。同じ内容で再送できます。閉じると入力は破棄されます。");
+
+    } finally {
+      // 成功・失敗に関係なく送信中の状態を解除する。
+      if (generation.current === current) setIsSubmitting(false);
+    }
+  }
 
   return (
     <>
@@ -79,8 +163,11 @@ export default function TicketForm({
         {isRequest ? "＋ 新規起票（承認が必要）" : "＋ 新規起票"}
       </button>
       <p role="status" className="mt-1 max-w-xs text-sm empty:hidden">
-        {notice?.pending && "起票を申請しました。承認待ちです。"}
-        {notice && !notice.pending && (
+        {notice?.pending && (notice.replayed
+          ? "起票を申請しました。受付済みのため、現在の状態は「起票申請」で確認してください。"
+          : "起票を申請しました。承認待ちです。")}
+        {notice && !notice.pending && notice.replayed && "受付済みの起票です。最新のボードを確認してください。"}
+        {notice && !notice.pending && !notice.replayed && (
           matchesAssignee(notice.assigneeEmployeeId, filter, viewerEmployeeId)
             ? "起票しました。"
             : "起票しました。現在の絞り込みの対象外です。「すべて」で確認できます。"
@@ -93,7 +180,8 @@ export default function TicketForm({
         aria-labelledby={`${formId}-form-title`}
         onCancel={(event) => {
           // 送信中にEscapeで閉じて結果を見失わないようにする。
-          if (isSubmitting) event.preventDefault();
+          event.preventDefault();
+          if (!isSubmitting) closeForm();
         }}
         className="m-0 ml-auto h-dvh max-h-none w-full max-w-md p-6 backdrop:bg-black/40"
       >
@@ -107,10 +195,7 @@ export default function TicketForm({
             type="button"
             aria-label="起票パネルを閉じる"
             disabled={isSubmitting}
-            onClick={() => {
-              // 開いたときと同じパネルを閉じる。
-              panelRef.current?.close();
-            }}
+            onClick={closeForm}
             className="size-11 rounded text-2xl hover:bg-gray-500/15"
           >
             ×
@@ -123,98 +208,18 @@ export default function TicketForm({
 
         {/* チケットの起票に必要な入力欄をまとめるフォーム */}
         <form
+          ref={formRef}
           method="post"
           encType="multipart/form-data"
           noValidate
           onInput={(event) => {
             setErrorMessage("");
             // 入力し直した欄のエラーを消す。
-            if (event.target instanceof HTMLInputElement) {
+            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
               event.target.setCustomValidity("");
             }
           }}
-          onSubmit={async (event) => {
-            // 自動送信を止め、フォーム内の入力欄を取得する。
-            event.preventDefault();
-            const form = event.currentTarget;
-            const title = form.elements.namedItem("title");
-            const attachments = form.elements.namedItem("attachments");
-
-            // 取得した要素がinput要素であることを確認する。
-            if (!(title instanceof HTMLInputElement)) return;
-            if (!(attachments instanceof HTMLInputElement)) return;
-
-            // 空欄と、スペースだけのタイトルをチェックする。
-            title.setCustomValidity(
-              title.value.trim() === "" ? "タイトルを入力してください" : "",
-            );
-
-            // 選択されたファイルを配列に変換する。
-            const files = Array.from(attachments.files ?? []);
-
-            // APIと共通のルールで、添付件数・サイズ・ファイル名を検査する。
-            const checked = checkAttachments(files);
-            attachments.setCustomValidity(checked.ok ? "" : checked.message);
-
-            // エラーがあれば該当欄に表示して処理を終了する。
-            if (!form.reportValidity()) return;
-
-            // 入力チェックを通過した項目を、送信用にまとめる。
-            const formData = new FormData(form);
-            // フォームを開いたときの表示と、保存時の起票方法が一致するかAPIで確認する。
-            formData.set("expectedMode", mode);
-
-            // タイトルの前後の空白を取り除く。
-            formData.set("title", title.value.trim());
-
-            // ファイルを選んでいなければ、空の添付項目を取り除く。
-            if (files.length === 0) {
-              formData.delete("attachments");
-            }
-
-            // 送信中は再送を防ぎ、前回のエラーを消す。
-            if (isSubmitting) return;
-            setIsSubmitting(true);
-            setErrorMessage("");
-
-            try {
-              // チームIDと入力内容を渡し、APIの応答を待つ。
-              const response = await sendCreateTicketRequest(
-                teamId,
-                formData,
-              );
-
-              // APIがエラーを返した場合は処理を終了する。
-              if (!response.ok) {
-                setErrorMessage(response.message);
-                if (response.status === 401) router.replace("/login");
-                return;
-              }
-
-              // 成功したら入力内容を初期化する。
-              form.reset();
-
-              // 起票パネルを閉じる。
-              panelRef.current?.close();
-
-              // 起票後も絞り込みは変えず、表示されないときはその理由を案内する。
-              const assignee = formData.get("assigneeEmployeeId");
-              setNotice(response.ticket.approvalStatus === "pending"
-                ? { pending: true }
-                : { pending: false, assigneeEmployeeId: typeof assignee === "string" && assignee ? assignee : null });
-
-              // ボードの表示を更新する。
-              router.refresh();
-
-            } catch {
-              // 通信失敗や応答形式の不備で、保存済みか判断できない場合。
-              setErrorMessage("送信結果を確認できませんでした。再送する前に起票結果を確認してください。");
-
-            } finally {
-              // 成功・失敗に関係なく送信中の状態を解除する。
-              setIsSubmitting(false);
-            }
-          }}
+          onSubmit={submit}
         >
           {/* 送信中は入力欄とボタンをまとめて無効にする。 */}
           <fieldset disabled={isSubmitting} className="min-w-0">
@@ -256,17 +261,7 @@ export default function TicketForm({
                   className="mt-2 block w-full rounded border px-3 py-2"
                 >
                   {/* 初期状態は未割当とする。 */}
-                  <option value="">未割当</option>
-
-                  {/* 担当者候補を1人ずつ選択肢に変換する。 */}
-                  {assigneeOptions.map((member) => (
-                    <option
-                      key={member.employeeId}
-                      value={member.employeeId}
-                    >
-                      {member.fullName}
-                    </option>
-                  ))}
+                  <AssigneeOptions options={assigneeOptions} viewerEmployeeId={viewerEmployeeId} placeholder="未割当" />
                 </select>
               </div>
             )}
@@ -276,10 +271,7 @@ export default function TicketForm({
               {/* キャンセルボタン */}
               <button
                 type="button"
-                onClick={() => {
-                  // 起票せずにパネルを閉じる。
-                  panelRef.current?.close();
-                }}
+                onClick={closeForm}
                 className="rounded border px-4 py-2 hover:bg-gray-500/15"
               >
                 キャンセル

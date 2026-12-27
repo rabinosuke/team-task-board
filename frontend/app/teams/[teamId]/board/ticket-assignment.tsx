@@ -1,3 +1,4 @@
+import AssigneeOptions from "./assignee-options";
 import { useState } from "react";
 import type { TicketAssignment } from "@team-task-board/board-contracts/tickets";
 
@@ -35,12 +36,8 @@ export default function TicketAssignmentControls({ assignment, viewerEmployeeId,
             value={selected}
             onChange={(event) => setSelected(event.target.value)}
           >
-            <option value="">{canAssign ? "担当者を選択" : "引き継ぎ先を選択"}</option>
-            {options.map((option) => (
-              <option key={option.employeeId} value={option.employeeId}>
-                {option.fullName}{option.employeeId === viewerEmployeeId ? "（自分）" : ""}
-              </option>
-            ))}
+            <AssigneeOptions options={options} viewerEmployeeId={viewerEmployeeId}
+              placeholder={canAssign ? "担当者を選択" : "引き継ぎ先を選択"} />
           </select>
           <button
             type="button"

@@ -41,14 +41,15 @@ export type RequestDetail = RequestSummary & TicketContent & {
   events: RequestEvent[];
 };
 
-// 操作対象は他人の承認待ち、または自分の承認待ち・差し戻しに限る。
+// 脱退者が再提出できない差し戻しは、承認権限者が理由を残して終了できる。
 // 閲覧の可否と割り振り権限はAPIで別途確認する。
 export function requestActions(row: Pick<RequestSummary, "status" | "mine" | "applicantActive">, canReview: boolean) {
-  const review = canReview && !row.mine && row.status === "pending";
+  const reviewer = canReview && !row.mine;
+  const review = reviewer && row.status === "pending";
   return {
     approve: review,
     return: review && row.applicantActive,
-    reject: review && !row.applicantActive,
+    reject: reviewer && !row.applicantActive && (row.status === "pending" || row.status === "returned"),
     withdraw: row.mine && row.status === "pending",
     resubmit: row.mine && row.status === "returned",
   };

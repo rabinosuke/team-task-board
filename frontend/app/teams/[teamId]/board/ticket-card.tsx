@@ -2,6 +2,7 @@ import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
 import type { DragEventHandler } from "react";
 
 type TicketCardProps = {
+  disabled: boolean;
   draggable: boolean;
   onDragStart: DragEventHandler;
   onDragEnd: DragEventHandler;
@@ -41,7 +42,7 @@ export function TicketInfo({ ticket, viewerEmployeeId }: {
   );
 }
 
-export default function TicketCard({ ticket, viewerEmployeeId, onOpen, draggable, onDragStart, onDragEnd }: TicketCardProps) {
+export default function TicketCard({ ticket, viewerEmployeeId, onOpen, disabled, draggable, onDragStart, onDragEnd }: TicketCardProps) {
   return (
     <article
       draggable={draggable}
@@ -62,6 +63,7 @@ export default function TicketCard({ ticket, viewerEmployeeId, onOpen, draggable
             type="button"
             aria-haspopup="dialog"
             data-ticket-id={ticket.id}
+            disabled={disabled}
             onClick={() => onOpen(ticket.id)}
             className={`text-left outline-none after:absolute after:inset-0 ${draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
           >

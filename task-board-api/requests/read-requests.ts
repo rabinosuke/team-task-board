@@ -1,10 +1,11 @@
+import { readSnapshot } from "../db/read-snapshot";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { getDb } from "@team-task-board/db-client";
 import {
   REQUEST_EVENTS, isSnapshot, type RequestDetail, type RequestEvent, type RequestSummary,
 } from "@team-task-board/board-contracts/requests";
-import { employees } from "../../platform-api/db/schema/accounts";
+import { memberNames } from "../teams/member-names";
 import { tickets } from "../db/schema/tickets";
 import { ticketAttachments, ticketEvents } from "../db/schema/ticket-creation";
 import { listActiveAssignees } from "../teams/list-assignee-options";
@@ -14,7 +15,6 @@ import { applicant, requestAccess, requestVersion } from "./request-access";
 
 type Reader = Pick<ReturnType<typeof getDb>, "select">;
 type Access = NonNullable<Awaited<ReturnType<typeof requestAccess>>>;
-const snapshot = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
 
 // 承認後に本文が編集されても、申請画面には承認時の内容を残す。
 const approval = sql`select e.after_values from ticket_events e
@@ -22,6 +22,7 @@ const approval = sql`select e.after_values from ticket_events e
   order by e.occurred_at desc, e.id desc limit 1`;
 
 function summaries(db: Reader, access: Access, id?: string) {
+  const employees = memberNames(access.companyId, access.teamId);
   return db.select({
     id: tickets.id, ticketNo: tickets.ticketNo, createdAt: tickets.createdAt,
     title: sql<string>`case when ${tickets.approvalStatus} = 'approved'
@@ -40,15 +41,29 @@ function summary(row: Awaited<ReturnType<typeof summaries>>[number]): RequestSum
   return { ...row, status: row.status, createdAt: row.createdAt.toISOString() };
 }
 
+// 再提出できない申請の大きな添付は解析しない。保存時は行ロック後に再判定する。
+export function revisionAccess(employee: EmployeeIdentity, teamId: string, id: string) {
+  return getDb().transaction(async db => {
+    const access = await requestAccess(db, employee, teamId);
+    if (!access) return "missing";
+    const [row] = await db.select({ mine: access.mine, status: tickets.approvalStatus })
+      .from(tickets).where(and(access.visible, eq(tickets.id, id)));
+    if (!row) return "missing";
+    if (!row.mine) return "forbidden";
+    return row.status === "returned" ? "allowed" : "conflict";
+  }, readSnapshot);
+}
+
 export function listRequests(employee: EmployeeIdentity, teamId: string) {
   return getDb().transaction(async db => {
     const access = await requestAccess(db, employee, teamId);
     if (!access) return null;
     return { canReview: access.canReview, requests: (await summaries(db, access)).map(summary) };
-  }, snapshot);
+  }, readSnapshot);
 }
 
-async function history(db: Reader, employee: EmployeeIdentity, ticketId: string) {
+async function history(db: Reader, employee: EmployeeIdentity, teamId: string, ticketId: string) {
+  const employees = memberNames(employee.companyId, teamId);
   const rows = await db.select({
     eventType: ticketEvents.eventType, actorName: employees.fullName, occurredAt: ticketEvents.occurredAt,
     reason: ticketEvents.reason, before: ticketEvents.beforeValues, after: ticketEvents.afterValues,
@@ -89,7 +104,8 @@ export function getRequestDetail(employee: EmployeeIdentity, teamId: string, id:
     const [content] = await db.select({
       description: tickets.description, dueDate: tickets.dueOn, version: requestVersion,
     }).from(tickets).where(eq(tickets.id, id));
-    const { events, approved } = await history(db, employee, id);
+    const { events, approved } = await history(db, employee, teamId, id);
+    const employees = memberNames(employee.companyId, teamId);
     const files = await db.select({
       id: ticketAttachments.id, fileName: ticketAttachments.fileName, uploadedAt: ticketAttachments.uploadedAt,
       sizeBytes: ticketAttachments.sizeBytes, uploaderName: employees.fullName,
@@ -103,7 +119,7 @@ export function getRequestDetail(employee: EmployeeIdentity, teamId: string, id:
       canReview: access.canReview, events, assigneeOptions,
       attachments: files.map(file => ({ ...file, canDelete: false, uploadedAt: file.uploadedAt.toISOString() })),
     };
-  }, snapshot);
+  }, readSnapshot);
 }
 
 export async function getRequestAttachment(employee: EmployeeIdentity, teamId: string, id: string, attachmentId: string) {
@@ -115,6 +131,6 @@ export async function getRequestAttachment(employee: EmployeeIdentity, teamId: s
     }).from(tickets).innerJoin(ticketAttachments, submittedAttachment)
       .where(and(access.visible, eq(tickets.id, id), eq(ticketAttachments.id, attachmentId)));
     return item;
-  }, snapshot);
+  }, readSnapshot);
   return file ? readAttachmentFile(file) : null;
 }

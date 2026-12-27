@@ -14,6 +14,7 @@ import {
   text,
   timestamp,
   uuid,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 // 外部キーの参照先となるテーブルを読み込む。
@@ -108,8 +109,17 @@ export const ticketEvents = pgTable(
 
     // 差し戻し・却下などの理由。
     reason: text("reason"),
+
+    // 起票と添付追加の再送判定に使用。従来の履歴と他の操作は両方 NULL。
+    operationId: uuid("operation_id"),
+    operationHash: text("operation_hash"),
   },
   (table) => [
+    check("ticket_events_operation_pair", sql`(${table.operationId} IS NULL) = (${table.operationHash} IS NULL)`),
+    uniqueIndex("ticket_events_actor_operation_idx")
+      .on(table.actorEmployeeId, table.operationId)
+      .where(sql`${table.operationId} IS NOT NULL`),
+
     // チケットごとの履歴を検索しやすくする。
     index("ticket_events_ticket_time_idx").on(
       table.ticketId,

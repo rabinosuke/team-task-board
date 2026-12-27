@@ -1,10 +1,12 @@
+import { changeResponse } from "../teams/change-response";
+import { reusedOperation } from "./ticket-operation";
 import { NextResponse, type NextRequest } from "next/server";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { isUuid } from "@team-task-board/validation";
 import { withTeamAccess } from "../teams/with-team-access";
 import { getTicketDetail } from "./get-ticket-detail";
 
-type ChangeResult = "saved" | "unchanged" | "missing" | "conflict" | NextResponse;
+type ChangeResult = "reused" | "saved" | "unchanged" | "missing" | "conflict" | NextResponse;
 
 // 担当変更・本文編集・ステータス変更・添付操作・アーカイブで、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
 export function withTicketChange(
@@ -24,11 +26,17 @@ export function withTicketChange(
     const body: unknown = request.method === "PATCH" ? await request.json().catch(() => null) : null;
     const result = await save(employee, team.teamId, ticketId, body);
     if (result === "missing") return null;
+    if (result === "reused") return NextResponse.json({ message: reusedOperation }, { status: 409 });
     if (result instanceof NextResponse) return result;
 
     // 競合時も最新の内容・操作権限・履歴を返し、自動で上書きしない。
-    const ticket = await getTicketDetail(employee, team.teamId, ticketId);
-    if (!ticket) return null;
-    return NextResponse.json({ ticket }, { status: result === "conflict" ? 409 : 200 });
+    const response = await changeResponse(result === "unchanged" ? "saved" : result, async () => {
+      const ticket = await getTicketDetail(employee, team.teamId, ticketId);
+      return ticket ? { ticket } : null;
+    });
+    if (request.method === "POST" && result === "unchanged") {
+      response?.headers.set("Idempotency-Replayed", "true");
+    }
+    return response;
   }, "チケットが見つかりません。");
 }

@@ -65,7 +65,7 @@ export function PATCH(
     if (!isTicketEdit(body)) {
       return NextResponse.json({ message: "編集内容の形式が正しくありません。" }, { status: 400 });
     }
-    const checked = checkTicketContent(body.changes);
+    const checked = checkTicketContent(body.changes, body.expected);
     if (!checked.ok) {
       return NextResponse.json({ message: checked.message }, { status: 400 });
     }

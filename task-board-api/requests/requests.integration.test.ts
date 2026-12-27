@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readRequestDetail, readRequests, isDecision } from "@team-task-board/board-contracts/requests";
 import { GET as list } from "../app/api/teams/[teamId]/requests/route";
 import { GET, PATCH } from "../app/api/teams/[teamId]/requests/[ticketId]/route";
@@ -36,7 +36,7 @@ async function fixture(db: Db, leader: Member, member: Member, approvalScope: ty
   return teamId;
 }
 
-async function pending(db: Db, teamId: string, employee: Member) {
+async function pending(teamId: string, employee: Member) {
   const viewer = login(employee);
   const result = await createTicket(viewer, teamId, {
     title: "校正", description: "初稿", dueOn: "2027-01-15", assigneeEmployeeId: null, attachments: [],
@@ -73,7 +73,7 @@ dbTest("本人と承認者が同じ申請を確認し、差し戻し・再提出
   expect(folder).toBeTruthy();
   const { employeeA: leader, employeeB: member } = board;
   const teamId = await fixture(setupDb, leader, member);
-  const id = await pending(setupDb, teamId, member);
+  const id = await pending(teamId, member);
   const call = api(teamId, id);
   const mine = readRequests(await (await call.list()).json());
   expect(mine).toMatchObject({ canReview: false, requests: [{ id, mine: true, status: "pending" }] });
@@ -148,7 +148,7 @@ dbTest("自己承認・自己差し戻しを拒否。取り下げ後は履歴だ
   expect(folder).toBeTruthy();
   const { employeeA, employeeB } = board;
   const teamId = await fixture(setupDb, employeeA, employeeB, "all_members");
-  const id = await pending(setupDb, teamId, employeeB);
+  const id = await pending(teamId, employeeB);
   expect((await listRequests(login(employeeB), teamId))?.canReview).toBe(true);
   const call = api(teamId, id);
   const { version } = readRequestDetail(await (await call.get()).json(), id);
@@ -182,7 +182,7 @@ dbTest("添付は取得時にも所属と閲覧権限を確認し、再提出で
   expect(folder).toBeTruthy();
   const { employeeA, employeeB, salesTeam } = board;
   const teamId = await fixture(setupDb, employeeA, employeeB);
-  const id = await pending(setupDb, teamId, employeeB);
+  const id = await pending(teamId, employeeB);
   const call = api(teamId, id);
   async function replace(oldId?: string) {
     login(employeeA);
@@ -220,7 +220,7 @@ dbTest("同時に承認と取り下げを送っても確定するのは1件だ�
   expect(folder).toBeTruthy();
   const { employeeA, employeeB } = board;
   const teamId = await fixture(setupDb, employeeA, employeeB);
-  const id = await pending(setupDb, teamId, employeeB);
+  const id = await pending(teamId, employeeB);
   const reviewer = login(employeeA);
   const { version } = (await getRequestDetail(reviewer, teamId, id))!;
   const results = await Promise.all([
@@ -235,11 +235,15 @@ dbTest("未認証・別サイト・不正な本文・再提出の不備を拒否
   expect(folder).toBeTruthy();
   const { employeeA, employeeB } = board;
   const teamId = await fixture(setupDb, employeeA, employeeB);
-  const id = await pending(setupDb, teamId, employeeB);
+  const id = await pending(teamId, employeeB);
   const call = api(teamId, id);
   expect((await call.patch({}, "same-origin", "")).status).toBe(401);
   expect((await call.patch({}, "cross-site")).status).toBe(403);
   expect((await call.patch({ action: "return", reason: " " })).status).toBe(400);
+  login(employeeA);
+  const { version } = readRequestDetail(await (await call.get()).json(), id);
+  expect((await call.patch({ version, action: "return", reason: "要修正" })).status).toBe(200);
+  login(employeeB);
   expect((await call.submit(revision("1", "  "))).status).toBe(400);
   const form = revision("1");
   form.append("attachments", new File(["invalid"], "invalid.png"));
@@ -259,7 +263,7 @@ dbTest("再提出は本人だけ。無関係な添付IDや上限超過では申�
   expect(folder).toBeTruthy();
   const { employeeA, employeeB } = board;
   const teamId = await fixture(setupDb, employeeA, employeeB);
-  const id = await pending(setupDb, teamId, employeeB);
+  const id = await pending(teamId, employeeB);
   const call = api(teamId, id);
   login(employeeA);
   async function sendBack(version: string) {
@@ -298,4 +302,42 @@ dbTest("脱退済みの申請者の申請も承認でき、担当候補には現
   expect(item.assigneeOptions.map(option => option.employeeId)).toEqual([employeeA.id]);
   expect((await call.patch({ version: item.version, action: "approve", assigneeEmployeeId: employeeB.id })).status).toBe(400);
   expect((await call.patch({ version: item.version, action: "approve", assigneeEmployeeId: null })).status).toBe(200);
+});
+
+dbTest("申請者以外や承認待ちの再提出では添付を読み込まない", async ({ setupDb, board }) => {
+  const { employeeA, employeeB } = board;
+  const teamId = await fixture(setupDb, employeeA, employeeB);
+  const ticketId = await pending(teamId, employeeB);
+  const params = Promise.resolve({ teamId, ticketId });
+  for (const [member, status] of [[employeeA, 403], [employeeB, 409]] as const) {
+    login(member);
+    const request = new NextRequest("http://board/api/teams/" + teamId + "/requests/" + ticketId + "/resubmit", {
+      method: "POST", headers: { Cookie: "task_board_employee_session=session" }, body: revision("1"),
+    });
+    const read = vi.spyOn(request, "formData");
+    expect((await POST(request, { params })).status).toBe(status);
+    expect(read).not.toHaveBeenCalled();
+  }
+});
+
+dbTest("差し戻し後に申請者が脱退したときだけ承認者が理由付きで終了できる", async ({ board, setupDb }) => {
+  const { employeeA, employeeB } = board;
+  login(employeeA);
+  for (const left of [false, true]) {
+    const teamId = await fixture(setupDb, employeeA, employeeB, "leaders", left);
+    const id = await addTicket(setupDb, teamId, employeeB, { approvalStatus: "returned", workStatus: null });
+    const call = api(teamId, id);
+    const { version } = readRequestDetail(await (await call.get()).json(), id);
+    expect((await call.patch({ action: "approve", assigneeEmployeeId: null, version })).status).toBe(403);
+    expect((await call.patch({ action: "reject", reason: " ", version })).status).toBe(400);
+    const reject = () => call.patch({ action: "reject", reason: "担当業務終了", version });
+    const result = await reject();
+    expect(result.status).toBe(left ? 200 : 403);
+    if (left) {
+      expect(readRequestDetail(await result.json(), id)).toMatchObject({
+        status: "rejected", events: [{ eventType: "rejected", reason: "担当業務終了" }],
+      });
+      expect((await reject()).status).toBe(409);
+    }
+  }
 });

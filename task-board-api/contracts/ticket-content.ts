@@ -57,11 +57,21 @@ export function isTicketEdit(body: unknown): body is TicketEdit {
     "changes" in body && isContent(body.changes);
 }
 
-export function checkTicketContent(input: TicketContent) {
+// multipartでは改行がCRLFになる。JSON編集時も同じ基準で入力の上限を判定する。
+export function contentBytes(title: string, description: string | null) {
+  return new TextEncoder().encode(title.trim() + (description?.trim() ?? "").replace(/\r\n?|\n/g, "\r\n")).length;
+}
+export const MAX_CONTENT_BYTES = 1_000_000;
+export const CONTENT_LIMIT_ERROR = "タイトルと説明の合計は1MBまでです。長い文章は添付資料にしてください。";
+
+export function checkTicketContent(input: TicketContent, previous?: TicketContent) {
   const title = input.title.trim();
   const description = input.description?.trim() || null;
   const dueDate = input.dueDate?.trim() || null;
   if (!title) return { ok: false, message: "タイトルを入力してください" } as const;
+  // 導入前に作成した長文は、サイズを増やさず修正・短縮できる。
+  const limit = previous ? Math.max(MAX_CONTENT_BYTES, contentBytes(previous.title, previous.description)) : MAX_CONTENT_BYTES;
+  if (contentBytes(title, description) > limit) return { ok: false, message: CONTENT_LIMIT_ERROR } as const;
   if (dueDate && !isDate(dueDate)) {
     return { ok: false, message: "正しい期限を入力してください。" } as const;
   }

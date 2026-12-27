@@ -174,6 +174,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
           </Link>
           {ticketPermissions.mode !== "forbidden" && (
             <TicketForm
+              key={selectedId ?? filter}
               teamId={team.teamId}
               mode={ticketPermissions.mode}
               canAssign={ticketPermissions.canAssign}
@@ -251,6 +252,8 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       )}
 
       <TicketDetailPanel
+        key={selectedId}
+        boardTicket={columns.flatMap(column => column.tickets).find(ticket => ticket.id === selectedId)}
         teamId={team.teamId}
         ticketId={selectedId}
         filter={filter}

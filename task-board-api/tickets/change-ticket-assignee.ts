@@ -3,7 +3,6 @@ import type { AssignmentChange, TicketAssignment } from "@team-task-board/board-
 import { getDb } from "@team-task-board/db-client";
 import { isUuid } from "@team-task-board/validation";
 import { and, eq, sql } from "drizzle-orm";
-import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketEvents } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
@@ -40,12 +39,12 @@ export async function changeTicketAssignee(
     const [ticket] = await tx
       .select({
         assigneeEmployeeId: tickets.assigneeEmployeeId,
-        assigneeName: employees.fullName,
+        assigneeName: conditions.fields.assigneeName,
         archivedAt: tickets.archivedAt,
       })
       .from(tickets)
       .innerJoin(teamMemberships, conditions.membership)
-      .leftJoin(employees, conditions.assignee)
+      .leftJoin(conditions.assignees, conditions.assignee)
       .where(and(conditions.visible, eq(tickets.id, ticketId)))
       .for("update", { of: tickets });
 

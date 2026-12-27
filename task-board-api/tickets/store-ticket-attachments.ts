@@ -38,7 +38,9 @@ export async function storeTicketAttachments(
     }
   } catch (error) {
     // DBのロールバックでは戻らないため、この送信で作ったファイルだけを片付ける。
-    await Promise.allSettled(createdFiles.map((path) => unlink(path)));
+    const removed = await Promise.allSettled(createdFiles.map((path) => unlink(path)));
+    const failed = removed.filter(result => result.status === "rejected").length;
+    if (failed) console.error("添付の後片付けに失敗しました。保存先の照合が必要です。", { failed });
     throw error;
   }
 }

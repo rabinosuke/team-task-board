@@ -29,6 +29,7 @@ export default function TicketContentFields({ formId, initial }: {
       <div className="mt-6">
         <label htmlFor={`${formId}-description`}>説明</label>
 
+        <p className="mt-1 text-xs text-slate-500">タイトルと説明は合計1MBまで（UTF-8）。</p>
         {/* 複数行の文章を入力できる。初期表示は5行。 */}
         <textarea
           id={`${formId}-description`}

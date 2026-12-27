@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { identifyOperation, previousOperation, reusedOperation } from "./ticket-operation";
 import { isAbsolute } from "node:path";
 import { storeTicketAttachments } from "./store-ticket-attachments";
 // DB操作に使用する関数。
@@ -29,9 +31,11 @@ export async function createTicket(
   teamId: string,
   input: TicketInput,
   initial: TicketPermissions,
+  operationId: string = randomUUID(),
 ) {
   // DBに接続する。
   const db = getDb();
+  const operation = await identifyOperation(operationId, { type: initial.mode, teamId, input });
 
   // 登録できない場合の結果を作成する共通関数。
   function fail(status: number, message: string) {
@@ -90,6 +94,22 @@ export async function createTicket(
         409,
         "起票方法が変わりました。画面を更新してください。",
       );
+    }
+
+    // 再送時は現在のチケットを再登録せず、初回の起票結果を返す。
+    const previous = await previousOperation(tx, employee.employeeId, operationId);
+    if (previous) {
+      if (previous.operationHash !== operation.operationHash) return fail(409, reusedOperation);
+      const direct = current.mode === "direct";
+      return {
+        ok: true,
+        replayed: true,
+        ticket: {
+          id: previous.ticketId, ticketNo: previous.ticketNo,
+          approvalStatus: direct ? "not_required" : "pending",
+          workStatus: direct ? "todo" : null,
+        },
+      } as const;
     }
 
     // 4. 担当者が指定されている場合。
@@ -190,6 +210,7 @@ export async function createTicket(
     await tx.insert(ticketEvents).values({
       ticketId: ticket.id,
       actorEmployeeId: employee.employeeId,
+      ...operation,
       eventType: direct ? "created" : "requested",
       afterValues: ticket,
     });
@@ -201,6 +222,7 @@ export async function createTicket(
     // トランザクションが確定するとroute.tsに結果が渡る。
     return {
       ok: true,
+      replayed: false,
       ticket,
     } as const;
   });

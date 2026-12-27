@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import type { BoardTicket, WorkStatus } from "@team-task-board/board-contracts/tickets";
 import { canDropTicket } from "./board-view";
 import { sendStatusChange } from "./ticket-api";
+import { releaseNotice } from "./ticket-change";
 
 const ticketType = "application/x-team-task-board-ticket";
 type Notice = { error: boolean; text: string };
@@ -29,6 +30,7 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
 
   function cardProps(ticket: BoardTicket) {
     return {
+      disabled: busy,
       draggable: ticket.canChangeStatus && !busy,
       onDragStart(event: DragEvent) {
         if (!ticket.canChangeStatus || busy) {
@@ -53,14 +55,16 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
         router.replace("/login");
         return;
       }
-      if (result.ticket) {
+      if (result.status === 204) {
+        setNotice({ error: false, text: "保存しました。ボードを更新します。" });
+      } else if (result.ticket) {
         const conflict = result.status === 409 || result.ticket.workStatus !== target;
         const label = labels[result.ticket.workStatus];
         setNotice({
           error: conflict,
           text: conflict
             ? `担当者またはステータスが変わりました。現在は「${label}」です。`
-            : `「${label}」に移動しました。`,
+            : `「${label}」に移動しました。` + releaseNotice(ticket, result.ticket, result.status),
         });
       } else if ([400, 403, 404].includes(result.status)) {
         setNotice({ error: true, text: "移動できません。最新の担当者・権限・表示内容を確認してください。" });

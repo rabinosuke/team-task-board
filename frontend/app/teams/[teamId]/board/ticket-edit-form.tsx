@@ -4,13 +4,14 @@ import TicketContentFields from "./ticket-content-fields";
 
 type Props = {
   ticket: TicketContent;
+  initial: TicketContent;
   saving: boolean;
   error?: string;
   onCancel: () => void;
   onSave: (changes: TicketContent) => void;
 };
 
-export default function TicketEditForm({ ticket, saving, error, onCancel, onSave }: Props) {
+export default function TicketEditForm({ ticket, initial, saving, error, onCancel, onSave }: Props) {
   const formId = useId();
   const ref = useRef<HTMLFormElement>(null);
   const [validation, setValidation] = useState("");
@@ -35,7 +36,7 @@ export default function TicketEditForm({ ticket, saving, error, onCancel, onSave
           title: String(data.get("title") ?? ""),
           description: String(data.get("description") ?? ""),
           dueDate: String(data.get("dueDate") ?? ""),
-        });
+        }, ticket);
         if (!checked.ok) {
           setValidation(checked.message);
           const title = form.elements.namedItem("title");
@@ -46,7 +47,7 @@ export default function TicketEditForm({ ticket, saving, error, onCancel, onSave
       }}
     >
       <fieldset disabled={saving} className="min-w-0 disabled:opacity-70">
-        <TicketContentFields formId={formId} initial={ticket} />
+        <TicketContentFields formId={formId} initial={initial} />
         {(validation || error) && (
           <p role="alert" className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {validation || error}

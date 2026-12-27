@@ -5,6 +5,7 @@ import type { StatusChange } from "@team-task-board/board-contracts/tickets";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketEvents } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
+import { memberNames } from "../teams/member-names";
 import { ticketQueryConditions } from "./ticket-query-conditions";
 
 // 詳細パネルとドラッグのどちらも、同じ処理で作業フェーズを変更する。
@@ -33,11 +34,28 @@ export async function changeTicketStatus(
     if (!current.canChangeStatus) return "forbidden";
 
     // 「完了」に入るたびに14日間の起点を更新する。完了から戻すときは解除する。
-    // 担当者には触れず、完了日時とステータスを一度に変更してDBの制約を守る。
+    // 完了時は現役でも再開時には脱退している場合がある。担当解除と再開を同時に確定する。
+    let release = false;
+    if (current.workStatus === "done" && current.assigneeEmployeeId) {
+      const members = memberNames(employee.companyId, teamId);
+      const [previous] = await tx.select({ leftAt: members.leftAt, name: members.fullName })
+        .from(members).where(eq(members.id, current.assigneeEmployeeId));
+      if (!previous) return "missing";
+      if (previous.leftAt !== null) {
+        release = true;
+        await tx.insert(ticketEvents).values({
+          ticketId, actorEmployeeId: employee.employeeId, eventType: "unassigned",
+          occurredAt: sql`clock_timestamp()`,
+          beforeValues: { assigneeEmployeeId: current.assigneeEmployeeId, assigneeName: previous.name },
+          afterValues: { assigneeEmployeeId: null, assigneeName: null },
+        });
+      }
+    }
     const next = change.workStatus;
     const now = sql`clock_timestamp()`;
     await tx.update(tickets).set({
       workStatus: next,
+      ...(release ? { assigneeEmployeeId: null } : {}),
       completedAt: next === "done" ? now : null,
       updatedAt: now,
     }).where(eq(tickets.id, ticketId));
