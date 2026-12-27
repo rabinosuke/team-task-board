@@ -1,6 +1,9 @@
 import { isUuid } from "@team-task-board/validation";
 import { isTicketAttachmentList, type TicketAttachment } from "./attachments";
 import { readTeam, type TeamSummary } from "./teams";
+import { EDIT_FIELDS, isStoredDueDate, type EditField } from "./ticket-content";
+
+export { checkTicketContent, isTicketEdit, EDIT_FIELDS, type EditField, type TicketContent, type TicketEdit } from "./ticket-content";
 
 // DBと通信に使う作業フェーズのコード。列の表示順はボードAPIが決める。
 export const WORK_STATUSES = ["todo", "in_progress", "done"] as const;
@@ -175,12 +178,13 @@ function isAssignment(value: unknown, current: string | null): value is TicketAs
 
 export const ASSIGNMENT_EVENTS = ["claimed", "assigned", "reassigned", "unassigned"] as const;
 
-// 公開用の履歴には担当者名だけを含め、保存したJSON全体は渡さない。
+// 公開用の履歴は操作ごとに項目を限定し、保存したJSON全体は渡さない。
 export type TicketEvent = {
   actorName: string | null;
   occurredAt: string;
 } & (
   | { eventType: "created" | "approved" }
+  | { eventType: "edited"; fields: EditField[] }
   | {
       eventType: (typeof ASSIGNMENT_EVENTS)[number];
       beforeAssigneeName: string | null;
@@ -189,7 +193,7 @@ export type TicketEvent = {
 );
 
 export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
-  return value === "created" || value === "approved" || ASSIGNMENT_EVENTS.some((type) => type === value);
+  return value === "created" || value === "approved" || value === "edited" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
 // 余分な項目（差し戻し理由や修正前の値など）を含む応答も拒否する。
@@ -203,6 +207,11 @@ function isTicketEvent(value: unknown): value is TicketEvent {
 
   if (value.eventType === "created" || value.eventType === "approved") {
     return Object.keys(value).length === 3;
+  }
+  if (value.eventType === "edited") {
+    return Object.keys(value).length === 4 && "fields" in value && Array.isArray(value.fields) &&
+      value.fields.length > 0 && new Set(value.fields).size === value.fields.length &&
+      value.fields.every((field) => EDIT_FIELDS.includes(field));
   }
   if (Object.keys(value).length !== 5 || !("beforeAssigneeName" in value) ||
       !("afterAssigneeName" in value)) return false;
@@ -226,6 +235,7 @@ export type TicketDetail = TicketBase & {
   // 削除されていない添付資料の一覧。
   attachments: TicketAttachment[];
 
+  canEdit: boolean;
   assignment: TicketAssignment;
 
   // 閲覧可能な変更履歴。該当する記録がなければ空配列。
@@ -247,7 +257,7 @@ function isTicketBase(value: unknown): value is TicketBase {
     "title" in value && typeof value.title === "string" &&
     "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
     "assigneeName" in value && isStringOrNull(value.assigneeName) &&
-    "dueDate" in value && isStringOrNull(value.dueDate)
+    "dueDate" in value && isStoredDueDate(value.dueDate)
   );
 }
 
@@ -303,6 +313,7 @@ function isTicketDetail(
     ) &&
 
     "attachments" in value && isTicketAttachmentList(value.attachments) &&
+    "canEdit" in value && typeof value.canEdit === "boolean" &&
     "assignment" in value && isAssignment(value.assignment, value.assigneeEmployeeId) &&
     "events" in value && Array.isArray(value.events) && value.events.every(isTicketEvent) &&
 
@@ -310,7 +321,7 @@ function isTicketDetail(
     "archivedAt" in value &&
     (
       value.archivedAt === null ||
-      typeof value.archivedAt === "string"
+      (typeof value.archivedAt === "string" && !value.canEdit)
     )
   );
 }

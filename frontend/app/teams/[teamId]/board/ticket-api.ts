@@ -1,4 +1,4 @@
-import { readCreatedTicket, readTicketDetail, type AssignmentChange } from "@team-task-board/board-contracts/tickets";
+import { readCreatedTicket, readTicketDetail, type AssignmentChange, type TicketEdit } from "@team-task-board/board-contracts/tickets";
 
 // ボードAPIから具体的な案内が返らない場合も、状況に合うメッセージを出す。
 function errorMessage(status: number, body: unknown) {
@@ -46,7 +46,7 @@ function ticketUrl(teamId: string, ticketId: string) {
   return `/api/teams/${encodeURIComponent(teamId)}/tickets/${encodeURIComponent(ticketId)}`;
 }
 
-// 取得・担当変更の両方で、添付と履歴を含む詳細と、選択したIDの一致を確認する。
+// 取得・担当変更・編集で、添付と履歴を含む詳細と、選択したIDの一致を確認する。
 async function readSelectedTicket(response: Response, ticketId: string) {
   const ticket = readTicketDetail(await response.json());
   if (ticket.id !== ticketId) throw new Error("チケットIDが一致しません");
@@ -75,7 +75,15 @@ export async function fetchTicketDetail(
 
 // 保存時と競合時はどちらも、最新の詳細を受け取る。
 export async function sendAssignmentChange(teamId: string, ticketId: string, change: AssignmentChange) {
-  const response = await fetch(`${ticketUrl(teamId, ticketId)}/assignee`, {
+  return patchTicket(`${ticketUrl(teamId, ticketId)}/assignee`, ticketId, change);
+}
+
+export async function sendTicketEdit(teamId: string, ticketId: string, edit: TicketEdit) {
+  return patchTicket(ticketUrl(teamId, ticketId), ticketId, edit);
+}
+
+async function patchTicket(url: string, ticketId: string, change: AssignmentChange | TicketEdit) {
+  const response = await fetch(url, {
     method: "PATCH",
     // 応答が途切れても、パネルの操作を再開できるようにする。
     signal: AbortSignal.timeout(30000),

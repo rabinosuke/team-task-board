@@ -7,7 +7,7 @@ import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketEvents } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
-import { getAssignmentPermissions } from "../teams/get-ticket-permissions";
+import { getTicketActionPermissions } from "../teams/get-ticket-permissions";
 import { listActiveAssignees } from "../teams/list-assignee-options";
 import { ticketQueryConditions } from "./ticket-query-conditions";
 
@@ -50,7 +50,7 @@ export async function changeTicketAssignee(
       .for("update", { of: tickets });
 
     if (!ticket) return "missing";
-    const permissions = await getAssignmentPermissions(employee, teamId, ticket, tx);
+    const permissions = await getTicketActionPermissions(employee, teamId, ticket, tx);
     if (!permissions) return "missing";
 
     const before = ticket.assigneeEmployeeId;
@@ -58,7 +58,7 @@ export async function changeTicketAssignee(
     if (before !== (change.expectedAssigneeEmployeeId?.toLowerCase() ?? null)) return "conflict";
     if (before === after) return "invalid";
 
-    const eventType = assignmentEvent(before, after, employee.employeeId, permissions);
+    const eventType = assignmentEvent(before, after, employee.employeeId, permissions.assignment);
     if (!eventType) return "forbidden";
 
     // 画面を開いた後にチームを離れた人も候補から外す。

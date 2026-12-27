@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { TicketDetail } from "@team-task-board/board-contracts/tickets";
+import type { TicketContent, TicketDetail } from "@team-task-board/board-contracts/tickets";
 import { matchesAssignee, type AssigneeFilter } from "./board-view";
 import TicketAssignmentControls from "./ticket-assignment";
-import { fetchTicketDetail, sendAssignmentChange } from "./ticket-api";
+import TicketEditForm from "./ticket-edit-form";
+import { fetchTicketDetail, sendAssignmentChange, sendTicketEdit } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
 import TicketHistory from "./ticket-history";
@@ -16,6 +17,10 @@ type TicketDetailPanelProps = {
   statusLabels: Record<string, string>;
   onClose: () => void;
 };
+
+type Change =
+  | { type: "edit"; changes: TicketContent }
+  | { type: "assignment"; next: string | null };
 
 // 詳細パネルの状態。取得成功時だけ詳細データを持つ。
 type DetailState =
@@ -33,7 +38,8 @@ export default function TicketDetailPanel({
   const [detail, setDetail] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState<{ error: boolean; text: string; draft?: TicketContent } | null>(null);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -70,39 +76,73 @@ export default function TicketDetailPanel({
     return () => controller.abort();
   }, [teamId, ticketId, attempt, router]);
 
-  async function changeAssignee(next: string | null) {
+  function cancelEdit() {
+    setEditing(false);
+    setNotice(null);
+  }
+
+  async function save(change: Change) {
     if (saving || detail.status !== "success") return;
     setSaving(true);
     setNotice(null);
     try {
-      const result = await sendAssignmentChange(teamId, detail.ticket.id, {
-        expectedAssigneeEmployeeId: detail.ticket.assigneeEmployeeId,
-        assigneeEmployeeId: next,
-      });
+      const { id, title, description, dueDate, assigneeEmployeeId } = detail.ticket;
+      const result = change.type === "edit"
+        ? await sendTicketEdit(teamId, id, {
+            expected: { title, description, dueDate },
+            changes: change.changes,
+          })
+        : await sendAssignmentChange(teamId, id, {
+            expectedAssigneeEmployeeId: assigneeEmployeeId,
+            assigneeEmployeeId: change.next,
+          });
       if (result.status === 401) {
         panelRef.current?.close();
         router.replace("/login");
         return;
       }
       if (result.status === 404) {
+        setEditing(false);
         setDetail({ status: "not-found" });
         router.refresh();
         return;
       }
       if (!result.ticket) {
+        if (result.status === 400 && change.type === "edit") {
+          setNotice({ error: true, text: "タイトル・説明・期限を確認してください。" });
+          return;
+        }
         if (result.status === 400 || result.status === 403) {
-          setNotice({ error: true, text: "変更できませんでした。権限と候補を再確認してください。" });
+          setEditing(false);
+          setNotice({ error: true, text: change.type === "edit"
+            ? "編集する権限がありません。最新の内容を表示しています。"
+            : "変更できませんでした。権限と候補を再確認してください。" });
           setDetail({ status: "loading" });
           setAttempt((previous) => previous + 1);
           return;
         }
-        throw new Error("担当変更の結果が不明です。");
+        throw new Error("保存結果が不明です。");
       }
 
       const ticket = result.ticket;
+      setEditing(false);
       setDetail({ status: "success", ticket });
       // 選択中の表示方法・絞り込みと詳細パネルを維持して、ボードの件数と行を更新する。
       router.refresh();
+      if (change.type === "edit") {
+        if (result.status === 409) {
+          setNotice({
+            error: true,
+            text: "ほかの人が先に編集したため保存できませんでした。最新の内容を表示しています。",
+            draft: change.changes,
+          });
+        } else {
+          setNotice({ error: false, text: "チケットを保存しました。" });
+        }
+        return;
+      }
+
+      const next = change.next;
       if (result.status === 409 || ticket.assigneeEmployeeId !== next) {
         const name = ticket.assigneeEmployeeId ? ticket.assigneeName ?? "氏名未取得" : "未割当";
         setNotice({ error: true, text: `ほかの人が担当者を変更しました。現在の担当者は「${name}」です。` });
@@ -126,19 +166,22 @@ export default function TicketDetailPanel({
     <dialog
       ref={panelRef}
       aria-label="チケット詳細"
-      onCancel={(event) => { if (saving) event.preventDefault(); }}
+      onCancel={(event) => {
+        if (saving || editing) event.preventDefault();
+        if (!saving && editing) cancelEdit();
+      }}
       onClose={(event) => {
         // 閉じるボタンとEscキーの両方に対応する。
         if (event.currentTarget.open) return;
         onClose();
-        setNotice(null);
+        cancelEdit();
         setDetail({ status: "loading" });
       }}
       className="m-0 ml-auto h-dvh max-h-none w-full max-w-md bg-white p-6 text-slate-900 wrap-anywhere backdrop:bg-black/40 dark:bg-slate-900 dark:text-slate-100"
     >
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-xl font-bold">
-          {detail.status === "success" ? detail.ticket.title : "チケット詳細"}
+          {editing ? "チケットを編集" : detail.status === "success" ? detail.ticket.title : "チケット詳細"}
         </h2>
         <button
           type="button"
@@ -155,8 +198,18 @@ export default function TicketDetailPanel({
           <p role="status">詳細を読み込み中…</p>
         )}
 
+        {detail.status === "success" && editing && (
+          <TicketEditForm
+            ticket={detail.ticket}
+            saving={saving}
+            error={notice?.text}
+            onCancel={cancelEdit}
+            onSave={(changes) => save({ type: "edit", changes })}
+          />
+        )}
+
         {/* 詳細APIから取得した1件を表示する。 */}
-        {detail.status === "success" && (
+        {detail.status === "success" && !editing && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-sm font-medium tabular-nums">
@@ -166,6 +219,23 @@ export default function TicketDetailPanel({
               <span className="rounded-full bg-sky-100 px-3 py-1 text-sm font-medium text-sky-900">
                 {statusLabels[detail.ticket.workStatus]}
               </span>
+              {detail.ticket.canEdit && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setNotice(null);
+                    setEditing(true);
+                  }}
+                  className="ml-auto flex items-center gap-1.5 rounded-md border border-sky-700 px-3 py-1.5 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-400 dark:text-sky-300 dark:hover:bg-sky-950"
+                >
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                    <path d="M4 16 16 4l4 4L8 20H4v-4ZM14 6l4 4" />
+                  </svg>
+                  編集
+                </button>
+              )}
             </div>
 
             {/* アーカイブは作業ステータスと別に表示する。 */}
@@ -183,7 +253,7 @@ export default function TicketDetailPanel({
                 assignment={detail.ticket.assignment}
                 viewerEmployeeId={viewerEmployeeId}
                 saving={saving}
-                onChange={changeAssignee}
+                onChange={(next) => save({ type: "assignment", next })}
               />
               {saving && <p role="status" className="text-sm">担当者を変更中…</p>}
               {notice && (
@@ -195,6 +265,14 @@ export default function TicketDetailPanel({
                 >
                   {notice.text}
                 </p>
+              )}
+              {notice?.draft && (
+                <details className="rounded-md border border-slate-300 p-3 text-sm">
+                  <summary className="cursor-pointer font-medium">保存されなかった入力内容</summary>
+                  <p className="mt-2">{notice.draft.title}</p>
+                  <p className="my-2 whitespace-pre-wrap">{notice.draft.description ?? "説明なし"}</p>
+                  <p>{notice.draft.dueDate ?? "期限なし"}</p>
+                </details>
               )}
             </div>
 

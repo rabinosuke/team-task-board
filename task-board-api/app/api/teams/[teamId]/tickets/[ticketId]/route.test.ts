@@ -56,6 +56,7 @@ const ticket = {
   dueDate: null,
   archivedAt: "2026-12-01T00:00:00.000Z",
   attachments: [],
+  canEdit: false,
   assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [{ eventType: "approved", actorName: "承認担当", occurredAt: "2026-11-01T00:00:00.000Z" }],
 } satisfies TicketDetail;

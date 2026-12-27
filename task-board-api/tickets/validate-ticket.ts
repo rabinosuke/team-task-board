@@ -1,5 +1,5 @@
 import { isUuid } from "@team-task-board/validation";
-import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
+import { checkTicketContent, type TicketPermissions } from "@team-task-board/board-contracts/tickets";
 import {
   ATTACHMENT_FORMAT_ERROR,
   checkAttachments,
@@ -59,20 +59,12 @@ export async function validateTicket(
   const dueOn = readText("dueDate");
   const assigneeEmployeeId = readText("assigneeEmployeeId");
 
-  // 2. タイトルの必須チェック。
-  if (!title) {
-    return invalid("タイトルを入力してください");
-  }
-
-  // 3. 説明の形式チェック。
-  if (description === null) {
-    return invalid("説明の形式が正しくありません。");
-  }
-
-  // 4. 期限のチェック。
-  if (dueOn === null || (dueOn !== "" && !isDate(dueOn))) {
-    return invalid("正しい期限を入力してください。");
-  }
+  // 2〜4. タイトル・説明・期限は編集時と同じ条件で検査する。
+  if (title === null) return invalid("タイトルを入力してください");
+  if (description === null) return invalid("説明の形式が正しくありません。");
+  if (dueOn === null) return invalid("正しい期限を入力してください。");
+  const checked = checkTicketContent({ title, description, dueDate: dueOn });
+  if (!checked.ok) return invalid(checked.message);
 
   // 5. 担当者IDの形式チェック。
   if (
@@ -111,9 +103,9 @@ export async function validateTicket(
 
   // 8. DB登録に渡すデータをまとめる。
   const value: TicketInput = {
-    title,
-    description: description || null,
-    dueOn: dueOn || null,
+    title: checked.value.title,
+    description: checked.value.description,
+    dueOn: checked.value.dueDate,
     assigneeEmployeeId: assigneeEmployeeId || null,
     attachments: result.attachments,
   };
@@ -123,27 +115,6 @@ export async function validateTicket(
     ok: true,
     value,
   } as const;
-}
-
-// 実際に存在する日付か確認する関数。
-function isDate(value: string) {
-
-  // YYYY-MM-DD形式になっているか確認する。
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-    value.startsWith("0000")
-  ) {
-    return false;
-  }
-
-  // 入力された文字列を日付に変換する。
-  const date = new Date(value + "T00:00:00Z");
-
-  // 2月30日など、存在しない日付を除外する。
-  return (
-    Number.isFinite(date.getTime()) &&
-    date.toISOString().slice(0, 10) === value
-  );
 }
 
 // TXTはUTF-8として読めること、画像とPDFは先頭の識別情報を確認する。

@@ -8,7 +8,7 @@ import type { TicketPermissions } from "@team-task-board/board-contracts/tickets
 
 type Reader = Pick<ReturnType<typeof getDb>, "select">;
 
-// 起票と既存チケットの担当変更で、同じ所属条件・個別権限を使う。
+// 起票・担当変更・編集で、同じ所属条件・個別権限を使う。
 async function getMemberRules(
   employee: EmployeeIdentity,
   teamId: string,
@@ -41,6 +41,8 @@ async function getMemberRules(
 
       // 担当者を割り振る個別権限。
       assign: hasGrant("assign"),
+      editScope: teams.editScope,
+      edit: hasGrant("edit"),
       selfAssignEnabled: teams.selfAssignEnabled,
       reassignScope: teams.reassignScope,
       reassign: hasGrant("reassign"),
@@ -118,8 +120,8 @@ export async function getTicketPermissions(
   };
 }
 
-// 既存チケットの担当変更は、起票できないメンバーにも個別に許可できる。
-export async function getAssignmentPermissions(
+// 既存チケットの編集と担当変更は、起票権限とは別々に判断する。
+export async function getTicketActionPermissions(
   employee: EmployeeIdentity,
   teamId: string,
   ticket: { assigneeEmployeeId: string | null; archivedAt: Date | null },
@@ -132,13 +134,18 @@ export async function getAssignmentPermissions(
   const unassigned = !ticket.archivedAt && ticket.assigneeEmployeeId === null;
   const assigned = !ticket.archivedAt && ticket.assigneeEmployeeId !== null;
 
+  // 編集と引き継ぎはそれぞれ独立した3段階の設定を持つ。
+  function allowed(scope: typeof teams.$inferSelect.editScope, granted: boolean) {
+    return leader || scope === "all_members" || (scope === "selected_members" && granted);
+  }
+
   return {
-    canClaim: unassigned && member.selfAssignEnabled,
-    canAssign: unassigned && (leader || member.assign),
-    canReassign: assigned && (
-      leader || member.reassignScope === "all_members" ||
-      (member.reassignScope === "selected_members" && member.reassign)
-    ),
-    canUnassign: assigned && (leader || member.unassign),
+    canEdit: !ticket.archivedAt && allowed(member.editScope, member.edit),
+    assignment: {
+      canClaim: unassigned && member.selfAssignEnabled,
+      canAssign: unassigned && (leader || member.assign),
+      canReassign: assigned && allowed(member.reassignScope, member.reassign),
+      canUnassign: assigned && (leader || member.unassign),
+    },
   };
 }

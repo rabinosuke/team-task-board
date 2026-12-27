@@ -3,6 +3,7 @@
 // HTMLのdialog要素をJavaScriptから操作するために使う。
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import TicketContentFields from "./ticket-content-fields";
 import { sendCreateTicketRequest } from "./ticket-api";
 import { matchesAssignee, type AssigneeFilter } from "./board-view";
 
@@ -217,46 +218,7 @@ export default function TicketForm({
         >
           {/* 送信中は入力欄とボタンをまとめて無効にする。 */}
           <fieldset disabled={isSubmitting} className="min-w-0">
-            {/* チケットのタイトル入力欄 */}
-            <div className="mt-6">
-              {/* ラベルと入力欄を紐付ける */}
-              <label htmlFor={`${formId}-title`}>タイトル（必須）</label>
-
-              {/* requiredで入力を必須にする */}
-              <input
-                id={`${formId}-title`}
-                name="title"
-                type="text"
-                required
-                className="mt-2 block w-full rounded border px-3 py-2"
-              />
-            </div>
-
-            {/* チケットの説明入力欄 */}
-            <div className="mt-6">
-              <label htmlFor={`${formId}-description`}>説明</label>
-
-              {/* 複数行の文章を入力できる。初期表示は5行。 */}
-              <textarea
-                id={`${formId}-description`}
-                name="description"
-                rows={5}
-                className="mt-2 block w-full resize-y rounded border px-3 py-2"
-              />
-            </div>
-
-            {/* チケットの期限入力欄 */}
-            <div className="mt-6">
-              <label htmlFor={`${formId}-due-date`}>期限</label>
-
-              {/* カレンダーから日付を選択できる。 */}
-              <input
-                id={`${formId}-due-date`}
-                name="dueDate"
-                type="date"
-                className="mt-2 block w-full rounded border px-3 py-2"
-              />
-            </div>
+            <TicketContentFields formId={formId} />
 
             {/* チケットの添付資料入力欄 */}
             <div className="mt-6">

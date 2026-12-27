@@ -227,6 +227,7 @@ const detail: TicketDetail = {
   dueDate: null,
   archivedAt: null,
   attachments: [],
+  canEdit: false,
   assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [],
 };
@@ -304,6 +305,20 @@ test("担当履歴では変更前後の氏名だけを追加し、余分な情�
   ]) expect(() => read({ ...event, ...invalid })).toThrow();
 });
 
+test("編集権限と履歴の変更項目だけを受け取り、旧本文や不明な項目を拒否する", () => {
+  const event = {
+    eventType: "edited", actorName: "編集者", occurredAt: "2026-12-27T04:00:00.000Z", fields: ["title", "dueDate"],
+  };
+  const read = (changes: object) => readTicketDetail({ ticket: { ...detail, canEdit: true, events: [event], ...changes } });
+  expect(read({}).events).toEqual([event]);
+  for (const canEdit of [undefined, "true", null, 1]) expect(() => read({ canEdit })).toThrow();
+  expect(() => read({ archivedAt: event.occurredAt })).toThrow();
+  for (const diff of [
+    { fields: [] }, { fields: ["title", "title"] }, { fields: ["reason"] }, { fields: null },
+    { eventType: "resubmitted" }, { beforeValues: { description: "非公開" } },
+  ]) expect(() => read({ events: [{ ...event, ...diff }] })).toThrow();
+});
+
 test("詳細の項目不足や不正な番号・フェーズ・説明を拒否する", () => {
   expect(() => readTicketDetail(null)).toThrow();
   expect(() => readTicketDetail(detail)).toThrow();
@@ -315,6 +330,7 @@ test("詳細の項目不足や不正な番号・フェーズ・説明を拒否�
     { workStatus: "pending" },
     { description: undefined },
     { description: 123 },
+    { dueDate: "2027-02-29" },
     { archivedAt: false },
   ]) {
     expect(() => readTicketDetail({ ticket: { ...detail, ...change } })).toThrow();

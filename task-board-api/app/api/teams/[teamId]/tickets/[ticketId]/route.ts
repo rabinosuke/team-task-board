@@ -1,5 +1,8 @@
 import type { TicketDetailResponse } from "@team-task-board/board-contracts/tickets";
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { checkTicketContent, isTicketEdit } from "@team-task-board/board-contracts/tickets";
+import { editTicket } from "../../../../../../tickets/edit-ticket";
+import { withTicketChange } from "../../../../../../tickets/with-ticket-change";
 import { withTeamAccess } from "../../../../../../teams/with-team-access";
 import { getTicketDetail } from "../../../../../../tickets/get-ticket-detail";
 
@@ -51,4 +54,29 @@ export function GET(
     // 404の場合に返すメッセージ。
     "チケットが見つかりません。",
   );
+}
+
+// PATCH /api/teams/{teamId}/tickets/{ticketId}
+export function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<TicketDetailParams> },
+) {
+  return withTicketChange(request, params, async (employee, teamId, ticketId, body) => {
+    if (!isTicketEdit(body)) {
+      return NextResponse.json({ message: "編集内容の形式が正しくありません。" }, { status: 400 });
+    }
+    const checked = checkTicketContent(body.changes);
+    if (!checked.ok) {
+      return NextResponse.json({ message: checked.message }, { status: 400 });
+    }
+
+    const result = await editTicket(employee, teamId, ticketId, {
+      expected: body.expected,
+      changes: checked.value,
+    });
+    if (result === "forbidden") {
+      return NextResponse.json({ message: "編集する権限がありません。" }, { status: 403 });
+    }
+    return result;
+  });
 }

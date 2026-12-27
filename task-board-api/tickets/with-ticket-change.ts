@@ -1,0 +1,33 @@
+import { NextResponse, type NextRequest } from "next/server";
+import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
+import { isUuid } from "@team-task-board/validation";
+import { withTeamAccess } from "../teams/with-team-access";
+import { getTicketDetail } from "./get-ticket-detail";
+
+type ChangeResult = "saved" | "unchanged" | "missing" | "conflict" | NextResponse;
+
+// 担当変更と本文編集で、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
+export function withTicketChange(
+  request: NextRequest,
+  params: Promise<{ teamId: string; ticketId: string }>,
+  save: (employee: EmployeeIdentity, teamId: string, ticketId: string, body: unknown) => Promise<ChangeResult>,
+) {
+  return withTeamAccess<NextResponse>(request, params, "チケット情報", async (employee, team) => {
+    const site = request.headers.get("sec-fetch-site");
+    if (site && site !== "same-origin") {
+      return NextResponse.json({ message: "送信元を確認できません。" }, { status: 403 });
+    }
+    const { ticketId } = await params;
+    if (!isUuid(ticketId)) return null;
+
+    const body: unknown = await request.json().catch(() => null);
+    const result = await save(employee, team.teamId, ticketId, body);
+    if (result === "missing") return null;
+    if (result instanceof NextResponse) return result;
+
+    // 競合時も最新の内容・操作権限・履歴を返し、自動で上書きしない。
+    const ticket = await getTicketDetail(employee, team.teamId, ticketId);
+    if (!ticket) return null;
+    return NextResponse.json({ ticket }, { status: result === "conflict" ? 409 : 200 });
+  }, "チケットが見つかりません。");
+}

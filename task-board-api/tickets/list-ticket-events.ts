@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
-import { ASSIGNMENT_EVENTS, isTicketEventType, type TicketEvent } from "@team-task-board/board-contracts/tickets";
+import { ASSIGNMENT_EVENTS, EDIT_FIELDS, isTicketEventType, type TicketEvent } from "@team-task-board/board-contracts/tickets";
 import { getDb } from "@team-task-board/db-client";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
@@ -20,6 +20,10 @@ export async function listTicketEvents(
       eventType: ticketEvents.eventType,
       actorName: employees.fullName,
       occurredAt: ticketEvents.occurredAt,
+      // 公開後の編集は変更した項目名だけを返す。本文や申請時の値を渡さない。
+      title: sql<boolean>`${ticketEvents.afterValues} ? 'title'`,
+      description: sql<boolean>`${ticketEvents.afterValues} ? 'description'`,
+      dueDate: sql<boolean>`${ticketEvents.afterValues} ? 'dueDate'`,
       beforeName: sql<string | null>`${ticketEvents.beforeValues}->>'assigneeName'`,
       afterName: sql<string | null>`${ticketEvents.afterValues}->>'assigneeName'`,
     })
@@ -35,6 +39,7 @@ export async function listTicketEvents(
       eq(tickets.id, ticketId),
       // 承認済みでも、申請・差し戻し・再提出の経緯は通常の詳細に出さない。
       or(
+        eq(ticketEvents.eventType, "edited"),
         inArray(ticketEvents.eventType, ASSIGNMENT_EVENTS),
         and(eq(tickets.approvalStatus, "not_required"), eq(ticketEvents.eventType, "created")),
         and(eq(tickets.approvalStatus, "approved"), eq(ticketEvents.eventType, "approved")),
@@ -42,10 +47,14 @@ export async function listTicketEvents(
     ))
     .orderBy(asc(ticketEvents.occurredAt), asc(ticketEvents.id));
 
-  return rows.map(({ eventType, actorName, occurredAt, beforeName, afterName }) => {
+  return rows.map((row) => {
+    const { eventType, actorName, occurredAt, beforeName, afterName } = row;
     if (!isTicketEventType(eventType)) throw new Error("公開対象外の操作です。");
     const common = { actorName, occurredAt: occurredAt.toISOString() };
     if (eventType === "created" || eventType === "approved") return { eventType, ...common };
+    if (eventType === "edited") {
+      return { eventType, ...common, fields: EDIT_FIELDS.filter((field) => row[field]) };
+    }
     return {
       eventType,
       ...common,

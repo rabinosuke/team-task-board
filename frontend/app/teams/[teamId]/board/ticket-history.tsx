@@ -1,7 +1,12 @@
-import type { TicketEvent } from "@team-task-board/board-contracts/tickets";
+import type { EditField, TicketEvent } from "@team-task-board/board-contracts/tickets";
 import TicketTime from "./ticket-time";
 
+const fieldLabels = {
+  title: "タイトル", description: "説明", dueDate: "期限",
+} satisfies Record<EditField, string>;
+
 const actions = {
+  edited: "チケットを編集しました",
   created: "チケットを起票しました",
   approved: "起票申請を承認しました",
   claimed: "担当を引き受けました",
@@ -35,6 +40,7 @@ export default function TicketHistory({ events }: { events: TicketEvent[] }) {
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d={event.eventType === "approved" ? "m5 12 4 4L19 6"
+                    : event.eventType === "edited" ? "M4 16 16 4l4 4L8 20H4v-4ZM14 6l4 4"
                     : event.eventType === "created" ? "M12 5v14M5 12h14" : "M4 12h16m-6-6 6 6-6 6"} />
                 </svg>
               </span>
@@ -43,6 +49,11 @@ export default function TicketHistory({ events }: { events: TicketEvent[] }) {
                   <span className="font-semibold">{event.actorName ?? "氏名未取得"}</span>
                   が{actions[event.eventType]}
                 </p>
+                {event.eventType === "edited" && (
+                  <p className="my-1 text-sm text-slate-700 dark:text-slate-200">
+                    変更項目　{event.fields.map((field) => fieldLabels[field]).join("・")}
+                  </p>
+                )}
                 {"beforeAssigneeName" in event && (
                   <p className="my-1 text-sm text-slate-700 dark:text-slate-200">
                     {event.beforeAssigneeName ?? "未割当"} → {event.afterAssigneeName ?? "未割当"}

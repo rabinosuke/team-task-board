@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { NextRequest } from "next/server";
-import { afterEach, expect, vi } from "vitest";
+import { addTicket, login, patchRequest } from "../test/ticket-change-test";
+import { expect } from "vitest";
 import { readTicketDetail } from "@team-task-board/board-contracts/tickets";
-import type { openTestSetupDb } from "@team-task-board/db-client/testing";
 import { PATCH } from "../app/api/teams/[teamId]/tickets/[ticketId]/assignee/route";
 import { teams, teamMemberships } from "../db/schema/teams";
 import { ticketEvents, teamMemberPermissions } from "../db/schema/ticket-creation";
@@ -12,41 +11,13 @@ import { dbTest } from "../test/board-db-test";
 import { changeTicketAssignee } from "./change-ticket-assignee";
 import { getTicketDetail } from "./get-ticket-detail";
 
-type SetupDb = Awaited<ReturnType<typeof openTestSetupDb>>;
-type Employee = { companyId: string; id: string };
-
-function login(employee: Employee, isCompanyAdmin = false) {
-  const viewer = { companyId: employee.companyId, employeeId: employee.id, isCompanyAdmin };
-  vi.stubEnv("PLATFORM_API_ORIGIN", "http://platform-api:3000");
-  vi.stubGlobal("fetch", async () => Response.json({ viewer }));
-  return viewer;
-}
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
-
 function change(expectedAssigneeEmployeeId: string | null, assigneeEmployeeId: string | null) {
   return { expectedAssigneeEmployeeId, assigneeEmployeeId };
 }
 
-function patch(teamId: string, ticketId: string, body: unknown, site = "same-origin", cookie = "sample") {
-  const request = new NextRequest(`http://board/api/teams/${teamId}/tickets/${ticketId}/assignee`, {
-    method: "PATCH",
-    headers: { Cookie: "task_board_employee_session=" + cookie, "sec-fetch-site": site },
-    body: JSON.stringify(body),
-  });
+function patch(teamId: string, ticketId: string, body: unknown, site?: string, cookie?: string) {
+  const request = patchRequest(teamId, ticketId + "/assignee", body, site, cookie);
   return PATCH(request, { params: Promise.resolve({ teamId, ticketId }) });
-}
-
-async function addTicket(db: SetupDb, teamId: string, leader: Employee, fields: Partial<typeof tickets.$inferInsert> = {}) {
-  const id = randomUUID();
-  await db.insert(tickets).values({
-    id, teamId, ticketNo: 1, createdByEmployeeId: leader.id, title: "担当確認",
-    approvalStatus: "not_required", workStatus: "todo", ...fields,
-  });
-  return id;
 }
 
 dbTest("同時に引き受けても保存・履歴は1件だけ。古い画面には409と最新の詳細を返す", async ({ setupDb, board }) => {
