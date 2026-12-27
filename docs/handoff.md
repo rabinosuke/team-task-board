@@ -1,18 +1,26 @@
 # 開発引き継ぎ
 
-更新日 2026-12-23
+更新日 2026-12-27
 
-**社員ログイン → 所属チーム一覧 → ボード → 直接起票・起票申請まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右側にパネルが開き、現在はカードのタイトル・担当者・期限を表示する。
+**社員ログイン → 所属チーム一覧 → ボード → 直接起票・起票申請まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。
 
 ## 次にやること
 
-次は[チケット詳細画面](basic-design.md#チケット詳細画面)をDBにつなぐ。1件を取得する [getTicketDetail](../task-board-api/tickets/get-ticket-detail.ts) と [DB結合テスト](../task-board-api/tickets/get-ticket-detail.integration.test.ts) は実装済み。以下はまだ実装していない。
+[チケット詳細画面](basic-design.md#チケット詳細画面)は基本情報の表示まで実装済み。次の作業候補は詳細パネルの添付資料一覧と変更履歴。どちらも既存のテーブルと閲覧条件を確認してから進める。
 
-1. [応答形式と検査](../task-board-api/contracts/tickets.ts)に詳細用の型と検査を追加する。次に `GET /api/teams/{teamId}/tickets/{ticketId}` を作り、[withTeamAccess](../task-board-api/teams/with-team-access.ts)で本人・所属を確認してから1件を取得する。未認証は401、認証後の不正ID・閲覧対象外・該当なしは404、取得障害は503になることをテストする。
-2. カードを押したときに対象の1件だけを取得し、右パネルにチケット番号や説明を表示する。ボードを開いた時点でカードごとに通信しない。
-3. 添付一覧・変更履歴を読むには、必要な列の参照権限と権限テストを追加する。承認前の履歴を承認後に誰に見せるかは[DB設計の確認事項](db-design.md#壁打ちで確認する点)に残っている。
+1. 添付一覧を開くために必要な列を決め、参照権限をマイグレーションと[権限テスト](../platform-api/db/api-permissions.integration.test.ts)に追加する。0009で参照できるのは添付の有無を調べる2列だけ。削除済みの添付は一覧に出さない。
+2. 変更履歴は承認前の情報の公開範囲を[DB設計の確認事項](db-design.md#壁打ちで確認する点)で確認し、閲覧可能な項目だけを取得する。
+3. 担当の引き受け・変更、編集、ステータス変更、アーカイブなどの操作には、操作権限の確認・更新処理と履歴の保存が必要。
 
-社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、絞り込み・並び替え、申請の承認・差し戻し、チケットの編集・移動、起票後の添付追加・削除、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
+社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、並び順の選択・保存、申請の承認・差し戻し、チケットの編集・移動、起票後の添付追加・削除、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
+
+### ボードの表示方法
+
+[通常表示と担当者別表示](basic-design.md#通常表示と担当者別表示)、すべて・自分の担当・未割当の絞り込み、担当ラベルと件数表示を実装済み。初期表示は「通常」「すべて」。起票後の再取得や詳細パネルの開閉では選択を保つ。
+
+- [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/board/route.ts)がログイン中の社員IDを `team.viewerEmployeeId` で返す。[応答チェック](../task-board-api/contracts/tickets.ts)で必須のUUIDとして検査する。
+- [ボード](../frontend/app/teams/%5BteamId%5D/board/ticket-board.tsx)が選択状態と開いているチケットIDを管理する。[絞り込みと行分け](../frontend/app/teams/%5BteamId%5D/board/board-view.ts)は、APIが返した3列の順序を保ち、担当者IDで振り分ける。
+- 今後は[担当変更やドラッグ後の表示](basic-design.md#更新後のボードへの反映)を、各操作の実装時に確認する。現在は作成日時の新しい順のみ。並び順を保存する [`board_preferences`](db-design.md#ボード個人設定-board_preferences) は未実装。表示方法と絞り込みのためのDB変更は不要。
 
 ## 現在の実装
 
@@ -25,7 +33,8 @@
 | 一覧と詳細の閲覧条件 | [共通の検索条件](../task-board-api/tickets/ticket-query-conditions.ts)で現役メンバー・会社・チーム・承認状態を確認する。アーカイブ除外と完了後14日の制限はボード一覧だけに適用する。 |
 | 起票・申請 | [権限判定](../task-board-api/teams/get-ticket-permissions.ts) → [起票API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts) → [入力検査](../task-board-api/tickets/validate-ticket.ts) → [登録](../task-board-api/tickets/create-ticket.ts)。保存直前にも所属と権限を確認し、直接起票と申請が画面の表示後に切り替わった場合は409で止める。 |
 | 添付 | [共通の入力ルール](../task-board-api/contracts/attachments.ts)で最大5件・1件10MBまでのPDF・PNG・JPEG・TXTに制限する。APIではファイルの中身も検査する。 |
-| 起票フォームとカード | [フォーム](../frontend/app/teams/%5BteamId%5D/board/ticket-form.tsx)が権限に応じてボタンと担当者欄を切り替える。[送信処理](../frontend/app/teams/%5BteamId%5D/board/ticket-api.ts)で応答を確認する。[カード](../frontend/app/teams/%5BteamId%5D/board/ticket-card.tsx)がクリップと詳細パネルを表示する。 |
+| チケット詳細 | [詳細API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)が所属確認後に[1件検索](../task-board-api/tickets/get-ticket-detail.ts)を呼ぶ。[APIテスト](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.test.ts)と[DB結合テスト](../task-board-api/tickets/get-ticket-detail.integration.test.ts)で認証・閲覧条件・エラー時の応答を確認する。 |
+| 起票フォームとカード | [フォーム](../frontend/app/teams/%5BteamId%5D/board/ticket-form.tsx)が権限に応じてボタンと担当者欄を切り替える。[通信処理](../frontend/app/teams/%5BteamId%5D/board/ticket-api.ts)が起票と詳細取得の応答を確認する。[カード](../frontend/app/teams/%5BteamId%5D/board/ticket-card.tsx)が担当者とクリップを表示する。[詳細パネル](../frontend/app/teams/%5BteamId%5D/board/ticket-detail-panel.tsx)はボード全体で1つ。 |
 | 画面 | [一覧](../frontend/app/page.tsx)と[ボード](../frontend/app/teams/%5BteamId%5D/board/page.tsx)は[ボードAPIへの通信](../frontend/lib/task-board/teams-api.ts)を利用する。ボードは1回の取得で `{ team, columns }` を受け取り、各列の `tickets` を順番に描画する。 |
 | 通信経路 | [Nginx](../docker/nginx/default.conf)は公開の認証APIを共通基盤へ、`/api/teams` とその配下をボードAPIへ送る。サーバー描画時のフロントは `TASK_BOARD_API_ORIGIN` を使って直接ボードAPIを呼ぶ。 |
 | 部品の置き場所 | チームとチケットの区分・型・応答チェックは[ボード専用パッケージ](../task-board-api/contracts/package.json)。共通の認証・Cookie転送・UUID検査・DB接続は[プロジェクト直下の共通部品](basic-design.md#アプリをまたぐ共通部品)。 |
@@ -39,15 +48,22 @@
 
 ## 確認結果
 
+### 2026年12月27日
+
+- ボードAPIのVitestはテストDBの結合テストを含め65件成功。フロントとボードAPIの型チェック、フロントのESLintも成功。
+- [表示処理のテスト](../frontend/test/board-view.test.mjs)は4件成功。氏名未取得、同姓同名、未割当、空の列、カードの欠落・重複と順序を確認した。起動中の環境では `docker compose exec -T frontend node --test test/board-view.test.mjs` で再実行できる。
+- テストDBを使う一時環境のChromeで、PC幅・スマホ幅それぞれ表示2通り×絞り込み3通りを確認した。9件中、自分4件・未割当2件。切り替え時の追加通信は0件。起票後の案内と表示条件の維持、申請の除外、チーム切り替え、詳細の再試行・中断・セッション切れも確認した。
+
 ### 2026年12月23日
 
 開発用DBと分けた検証環境で、空のDBに0000から0009までを適用して確認した。
 
 | テスト | 結果 |
 | --- | --- |
-| Vitest | 共通部品6件、共通基盤14件、ボードAPI 52件の合計72件成功。詳細の閲覧条件・起票方法の変更・添付上限と内容の検査を含む。 |
+| Vitest | 共通部品6件、共通基盤14件、ボードAPI 64件の合計84件成功。詳細APIの10件と詳細の応答形式に関する2件を追加。 |
 | ビルド・設定 | 3アプリの本番ビルド、型チェック、フロントのLint、Drizzleの履歴とスキーマ差分、ComposeとNginxの設定を確認。追加のマイグレーションは不要。 |
 | Chrome | 直接起票、担当者の指定と未割当、添付のクリップ、詳細パネルの開閉、スマホ幅での申請と承認待ちの表示、権限がない場合のボタン非表示を確認。チームを切り替えても入力欄のIDが重複しない。 |
+| チケット詳細 | 検証用PostgreSQLとChromeで、ボード初期表示時の詳細通信が0件、カードを押すと1件になることを確認。3つのステータス、未割当・説明なし、添付付きで起票した直後の詳細、説明の改行、Cookie削除時のログイン遷移を確認。詳細取得に503を再現した後、再試行で復旧した。 |
 | エラー時 | タイトル未入力、添付の内容不正時の入力保持を確認。401・403・404・409・413・500・503の応答はブラウザ側で再現し、ログイン画面への移動とエラーの表示を確認。 |
 
 ### 前回の確認（2026年12月16日）
