@@ -6,7 +6,7 @@ import { getTicketDetail } from "./get-ticket-detail";
 
 type ChangeResult = "saved" | "unchanged" | "missing" | "conflict" | NextResponse;
 
-// 担当変更・本文編集・ステータス変更で、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
+// 担当変更・本文編集・ステータス変更・添付操作で、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
 export function withTicketChange(
   request: NextRequest,
   params: Promise<{ teamId: string; ticketId: string }>,
@@ -20,7 +20,8 @@ export function withTicketChange(
     const { ticketId } = await params;
     if (!isUuid(ticketId)) return null;
 
-    const body: unknown = await request.json().catch(() => null);
+    // 添付追加は権限確認後にFormDataを読む。削除はURLだけを使う。
+    const body: unknown = request.method === "PATCH" ? await request.json().catch(() => null) : null;
     const result = await save(employee, team.teamId, ticketId, body);
     if (result === "missing") return null;
     if (result instanceof NextResponse) return result;

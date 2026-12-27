@@ -37,6 +37,7 @@ export async function getTicketDetail(
       attachment: {
         id: ticketAttachments.id,
         fileName: ticketAttachments.fileName,
+        uploadedByEmployeeId: ticketAttachments.uploadedByEmployeeId,
         sizeBytes: ticketAttachments.sizeBytes,
         uploadedAt: ticketAttachments.uploadedAt,
       },
@@ -57,19 +58,22 @@ export async function getTicketDetail(
   const ticket = rows[0]?.ticket;
   if (!ticket || ticket.workStatus === null) return null;
 
-  // チケット本体は1件。添付ごとに増えた行を配列にまとめる。
-  const attachments = rows.flatMap(({ attachment, uploaderName }) => attachment ? [{
-    ...attachment,
-    uploaderName,
-    uploadedAt: attachment.uploadedAt.toISOString(),
-  }] : []);
-
   // 添付と履歴を同時にJOINすると、添付件数 × 履歴件数の行ができるので分けて取得する。
   const [events, permissions] = await Promise.all([
     listTicketEvents(employee, teamId, ticketId),
     getTicketActionPermissions(employee, teamId, ticket),
   ]);
   if (!permissions) return null;
+
+  // 添付者の内部IDは権限判定にだけ使い、ファイルごとの削除可否を返す。
+  const attachments = rows.flatMap(({ attachment, uploaderName }) => attachment ? [{
+    id: attachment.id,
+    fileName: attachment.fileName,
+    sizeBytes: attachment.sizeBytes,
+    uploaderName,
+    canDelete: permissions.canDeleteAttachment(attachment.uploadedByEmployeeId),
+    uploadedAt: attachment.uploadedAt.toISOString(),
+  }] : []);
 
   // 未割当から本人への変更は「自分が引き受ける」に一本化する。
   const excludedId = ticket.assigneeEmployeeId ?? employee.employeeId;

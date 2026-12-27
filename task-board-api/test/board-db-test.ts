@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
-import { test } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, vi } from "vitest";
 import { closeDb } from "@team-task-board/db-client";
 import { openTestSetupDb } from "@team-task-board/db-client/testing";
 import { companies, employees, operators } from "../../platform-api/db/schema/accounts";
@@ -21,6 +24,16 @@ const boardTest = test
       await Promise.all([setupDb.$client.end(), closeDb()]);
     });
     return setupDb;
+  })
+  // folder を要求したテストだけに専用の一時保存先を渡す。
+  .extend("folder", async ({}, { onCleanup }) => {
+    const folder = await mkdtemp(join(tmpdir(), "ttb-attachments-"));
+    vi.stubEnv("TICKET_ATTACHMENT_DIR", folder);
+    onCleanup(async () => {
+      vi.unstubAllEnvs();
+      await rm(folder, { recursive: true, force: true });
+    });
+    return folder;
   })
   .extend("board", async ({ setupDb }, { onCleanup }) => {
     // 同時に走るテストと混ざらないように、会社と社員を毎回作り直す。

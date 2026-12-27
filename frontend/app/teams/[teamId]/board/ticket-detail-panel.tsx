@@ -5,7 +5,10 @@ import { matchesAssignee, type AssigneeFilter } from "./board-view";
 import TicketAssignmentControls from "./ticket-assignment";
 import TicketEditForm from "./ticket-edit-form";
 import TicketStatus from "./ticket-status";
-import { fetchTicketDetail, sendAssignmentChange, sendStatusChange, sendTicketEdit } from "./ticket-api";
+import {
+  fetchTicketDetail, sendAssignmentChange, sendAttachmentChange, sendStatusChange, sendTicketEdit,
+  type AttachmentChange,
+} from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
 import TicketHistory from "./ticket-history";
@@ -21,6 +24,7 @@ type TicketDetailPanelProps = {
 };
 
 type Change =
+  | { type: "attachment"; change: AttachmentChange }
   | { type: "edit"; changes: TicketContent }
   | { type: "status"; next: WorkStatus }
   | { type: "assignment"; next: string | null };
@@ -28,6 +32,8 @@ type Change =
 function submitChange(teamId: string, ticket: TicketDetail, change: Change) {
   const { id, title, description, dueDate, assigneeEmployeeId } = ticket;
   switch (change.type) {
+    case "attachment":
+      return sendAttachmentChange(teamId, id, change.change);
     case "status":
       return sendStatusChange(teamId, ticket, change.next);
     case "edit":
@@ -60,6 +66,7 @@ export default function TicketDetailPanel({
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [attachmentNotice, setAttachmentNotice] = useState<{ error: boolean; text: string } | null>(null);
   const [notice, setNotice] = useState<{ error: boolean; text: string; draft?: TicketContent } | null>(null);
 
   useLayoutEffect(() => {
@@ -108,12 +115,42 @@ export default function TicketDetailPanel({
     if (saving || detail.status !== "success") return;
     setSaving(true);
     setNotice(null);
+    setAttachmentNotice(null);
     try {
       const result = await submitChange(teamId, detail.ticket, change);
       if (result.status === 401) {
         panelRef.current?.close();
         router.replace("/login");
         return;
+      }
+      if (change.type === "attachment") {
+        if (result.ticket) {
+          const conflict = result.status === 409;
+          setAttachmentNotice({
+            error: conflict,
+            text: conflict ? "添付件数の上限を超えるため追加できませんでした。最新の一覧を表示しています。"
+              : change.change.type === "add" ? "添付資料を追加しました。" : "添付資料を削除しました。",
+          });
+          setDetail({ status: "success", ticket: result.ticket });
+          router.refresh();
+          return;
+        }
+        if (result.status === 403 || result.status === 404) {
+          // 対象ファイルだけが削除済みのこともあるため、チケットの閲覧可否を取り直す。
+          setAttachmentNotice({
+            error: true,
+            text: result.status === 403 ? "添付資料を変更する権限がありません。" : "対象の添付資料が見つかりません。",
+          });
+          setDetail({ status: "loading" });
+          setAttempt((previous) => previous + 1);
+          router.refresh();
+          return;
+        }
+        if ("message" in result && typeof result.message === "string") {
+          setAttachmentNotice({ error: true, text: result.message });
+          return;
+        }
+        throw new Error("添付の保存結果が不明です。");
       }
       if (result.status === 404) {
         setEditing(false);
@@ -186,7 +223,8 @@ export default function TicketDetailPanel({
       }
       setNotice({ error: false, text });
     } catch {
-      setNotice({ error: true, text: "保存結果を確認できません。再送する前に詳細を開き直してください。" });
+      const show = change.type === "attachment" ? setAttachmentNotice : setNotice;
+      show({ error: true, text: "保存結果を確認できません。再送する前に詳細を開き直してください。" });
     } finally {
       setSaving(false);
     }
@@ -204,6 +242,7 @@ export default function TicketDetailPanel({
         // 閉じるボタンとEscキーの両方に対応する。
         if (event.currentTarget.open) return;
         onClose();
+        setAttachmentNotice(null);
         cancelEdit();
         setDetail({ status: "loading" });
       }}
@@ -337,6 +376,11 @@ export default function TicketDetailPanel({
               teamId={teamId}
               ticketId={detail.ticket.id}
               attachments={detail.ticket.attachments}
+              canAdd={detail.ticket.canEdit}
+              saving={saving}
+              notice={attachmentNotice}
+              clearNotice={() => setAttachmentNotice(null)}
+              onChange={(change) => save({ type: "attachment", change })}
             />
 
             <TicketHistory events={detail.ticket.events} statusLabels={statusLabels} />

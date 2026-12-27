@@ -1,9 +1,6 @@
 import { isUuid } from "@team-task-board/validation";
 import { checkTicketContent, type TicketPermissions } from "@team-task-board/board-contracts/tickets";
-import {
-  ATTACHMENT_FORMAT_ERROR,
-  checkAttachments,
-} from "@team-task-board/board-contracts/attachments";
+import { validateAttachments } from "./validate-attachments";
 
 // 入力チェックが完了したチケット情報の型。
 export type TicketInput = {
@@ -83,23 +80,9 @@ export async function validateTicket(
     } as const;
   }
 
-  // 7. 添付資料をすべて取得する。
-  const files = form.getAll("attachments");
-
-  if (!files.every((entry) => typeof entry !== "string")) {
-    return invalid("添付資料をファイルで送信してください。");
-  }
-
-  // 画面の検査を通らない送信にも、同じ上限と形式を適用する。
-  const result = checkAttachments(files);
-  if (!result.ok) return invalid(result.message);
-
-  // 拡張子が合っていても、ファイル本体が異なる場合は保存しない。
-  for (const { file, mediaType } of result.attachments) {
-    if (!(await matchesContent(file, mediaType))) {
-      return invalid(ATTACHMENT_FORMAT_ERROR);
-    }
-  }
+  // 7. 添付資料の形式・内容を確認する。
+  const result = await validateAttachments(form);
+  if (!result.ok) return result;
 
   // 8. DB登録に渡すデータをまとめる。
   const value: TicketInput = {
@@ -115,29 +98,4 @@ export async function validateTicket(
     ok: true,
     value,
   } as const;
-}
-
-// TXTはUTF-8として読めること、画像とPDFは先頭の識別情報を確認する。
-async function matchesContent(file: File, mediaType: string) {
-  if (mediaType === "text/plain") {
-    const bytes = await file.arrayBuffer();
-    try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return !text.includes("\0");
-    } catch {
-      return false;
-    }
-  }
-
-  const head = Buffer.from(await file.slice(0, 8).arrayBuffer());
-  switch (mediaType) {
-    case "application/pdf":
-      return head.subarray(0, 5).equals(Buffer.from("%PDF-"));
-    case "image/png":
-      return head.toString("hex") === "89504e470d0a1a0a";
-    case "image/jpeg":
-      return head.subarray(0, 3).toString("hex") === "ffd8ff";
-    default:
-      return false;
-  }
 }

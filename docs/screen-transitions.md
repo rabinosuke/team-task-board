@@ -16,7 +16,7 @@ flowchart TD
     Create -->|作成完了| Board
 
     Board -->|カードを押すと右側に開く| Detail["チケット詳細<br/>添付資料・変更履歴"]
-    Detail -.->|担当や進捗の変更を反映| Board
+    Detail -.->|担当・進捗・添付の有無を反映| Board
     Board -->|新規起票| Form["起票フォーム（右側）"]
     Board --> Requests["起票申請"]
     Board -->|完了済みをすべて見る| Finished["完了済み一覧"]
@@ -37,6 +37,8 @@ flowchart TD
     History --> RequestDetail
     RequestDetail -.->|承認後に表示条件を適用| Board
 ```
+
+[添付資料の追加・削除](basic-design.md#添付資料)は詳細パネル内で確認して確定する。キャンセルしても詳細は開いたまま。保存すると添付資料と履歴を更新し、ボードでは有効な添付があるカードにクリップを表示する。
 
 ### 承認後に履歴を確認する経路
 

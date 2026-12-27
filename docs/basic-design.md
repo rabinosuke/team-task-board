@@ -66,6 +66,8 @@
 | タイトル・説明・期限を編集 | `PATCH /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。保存時は `200`、競合時は `409` と最新の `{ ticket }` を返す |
 | ステータスを変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/status` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/status/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
 | 担当者を変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/assignee` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/assignee/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
+| 公開後の添付資料を追加 | `POST /api/teams/{teamId}/tickets/{ticketId}/attachments` | [追加API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/route.ts)。成功時は `200`、保存時に合計5件を超える場合は `409`。どちらも最新の `{ ticket }` を返す |
+| 添付資料を1件削除 | `DELETE /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [削除API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。削除日時を記録し、`200` と最新の `{ ticket }` を返す |
 | 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
@@ -313,7 +315,7 @@
 
 1. [フォーム](../frontend/app/teams/%5BteamId%5D/board/ticket-form.tsx)は `multipart/form-data` で `title`、`description`、`dueDate`、`attachments`、表示されている場合は `assigneeEmployeeId` を送る。添付は同名の項目で複数送信できる。
 2. ボードAPIはセッション・送信元・チームID・所属・操作権限を確認する。現在のフォームは表示中の方法を `expectedMode` として送る。これを権限の根拠には使わず、DBの判定と違えば保存前に処理を止める。旧フォームが省略した場合はDBの判定を使う。
-3. [入力検査](../task-board-api/tickets/validate-ticket.ts)で、PDF・PNG・JPEG・TXT、1件10MB（10,000,000バイト）、最大5件を確認する。画像とPDFは先頭の識別情報、TXTはUTF-8で読み取れてNUL文字を含まないことも確認する。
+3. [添付の入力検査](../task-board-api/tickets/validate-attachments.ts)で、PDF・PNG・JPEG・TXT、1件10MB（10,000,000バイト）、最大5件を確認する。画像とPDFは先頭の識別情報、TXTはUTF-8で読み取れてNUL文字を含まないことも確認する。
 4. [登録処理](../task-board-api/tickets/create-ticket.ts)はチーム行をロックして所属と権限を再確認し、採番とチケット・履歴・添付情報の登録を同じトランザクションで確定する。直接起票は `not_required / todo`、申請は `pending / null`。画面は保存結果を確認してからフォームを初期化する。
 
 | 応答 | 画面での扱い |
@@ -363,10 +365,13 @@
 
 ### 添付資料
 
-- [詳細取得](../task-board-api/tickets/get-ticket-detail.ts)は削除済みを除外し、`ticket.attachments` に `id`・`fileName`・`sizeBytes`・`uploaderName`・`uploadedAt` を返す。添付がない場合は空配列を返す。保存先キーは応答に含めない。
+- [詳細取得](../task-board-api/tickets/get-ticket-detail.ts)は削除済みを除外し、`ticket.attachments` に `id`・`fileName`・`sizeBytes`・`uploaderName`・`uploadedAt`・`canDelete` を返す。添付がない場合は空配列を返す。保存先キーは応答に含めない。
 - [添付資料欄](../frontend/app/teams/%5BteamId%5D/board/ticket-attachments.tsx)はファイル名・サイズ・添付者・添付日時（日本時間）を添付日時の古い順に表示する。同時刻なら添付IDの昇順とする。添付者名を取得できない場合は「氏名未取得」と表示する。
 - チケットを閲覧できる人は一覧からファイルをダウンロードできる。ボタンを押した時点で[所属・承認状態・添付先・削除日時](../task-board-api/tickets/get-ticket-attachment.ts)を再確認する。未認証は401、閲覧対象外・該当なしは404、保存先の障害は503とする。成功時は元のファイル名で保存し、失敗時のメッセージはファイルに保存しない。
-- チケットを編集できる人に「添付を追加」を表示する。添付資料の削除を許可されている人には、対象ファイルに「削除」を表示する。
+- 直接起票・承認後は、チケットの編集権限（`canEdit`）がある人に「添付を追加」を表示する。選択した名前・サイズを確認し「追加する」で `multipart/form-data` の `attachments` にファイルをまとめて送る。起票と追加で[入力検査](../task-board-api/tickets/validate-attachments.ts)と[保存処理](../task-board-api/tickets/store-ticket-attachments.ts)を共用する。
+- [削除権限](requirements.md#添付資料)は添付ごとに判定する。リーダー、現在もチケットの編集権限を持つ添付者本人、削除の個別権限を持つ人に「削除」を表示する。対象のファイル名を確認し、「削除する」で確定する。アーカイブ中は他の編集操作に合わせて追加・削除を無効にしている。
+- [保存時](../task-board-api/tickets/change-ticket-attachments.ts)にも所属、公開状態、操作権限を確認する。追加時は有効な添付と合わせて5件まで。削除した資料は一覧とダウンロードから外す。
+- ボード・完了済み一覧のどちらから開いた場合も、操作後は詳細を開いたまま添付と履歴を更新する。ボードはクリップも更新する。上限の競合時は最新の一覧を表示し、通信障害時は自動再送しない。
 
 ### 変更履歴
 
@@ -375,7 +380,7 @@
 
 #### 履歴の取得と応答
 
-[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の編集（`edited`）、ステータス変更（`status_changed`）、担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
+[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の編集（`edited`）、ステータス変更（`status_changed`）、公開後の添付追加・削除（`attachment_added`・`attachment_deleted`）、担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
 
 - ボードと完了済み一覧には履歴を含めない。チケットを開いたときの詳細APIで、[チケットと同じ閲覧条件](../task-board-api/tickets/ticket-query-conditions.ts)を満たすものに限り、[公開できる操作](db-design.md#履歴の公開範囲)を `ticket.events` に入れる。該当なしは空配列とする。
 - ステータス変更は `beforeWorkStatus` と `afterWorkStatus` に対応する列名を使い、「未着手 → 作業中」のように表示する。

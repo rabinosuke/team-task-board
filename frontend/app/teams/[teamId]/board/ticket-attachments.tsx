@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { TicketAttachment } from "@team-task-board/board-contracts/attachments";
-import { fetchTicketAttachment } from "./ticket-api";
+import {
+  ATTACHMENT_ACCEPT, ATTACHMENT_LABELS, MAX_ATTACHMENT_MB, MAX_ATTACHMENTS,
+  checkAttachments, type TicketAttachment,
+} from "@team-task-board/board-contracts/attachments";
+import { fetchTicketAttachment, type AttachmentChange } from "./ticket-api";
 import TicketTime from "./ticket-time";
 
 // 起票時の上限と同じく1MBを100万バイトで扱う。
@@ -16,13 +19,58 @@ type Props = {
   teamId: string;
   ticketId: string;
   attachments: TicketAttachment[];
+  canAdd: boolean;
+  saving: boolean;
+  notice: { error: boolean; text: string } | null;
+  clearNotice: () => void;
+  onChange: (change: AttachmentChange) => Promise<void>;
 };
 
-export default function TicketAttachments({ teamId, ticketId, attachments }: Props) {
+export default function TicketAttachments({
+  teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange,
+}: Props) {
   const router = useRouter();
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState<AttachmentChange | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (pending) cancelButton.current?.focus();
+  }, [pending]);
+
+  function cancelChange() {
+    setPending(null);
+    heading.current?.focus({ preventScroll: true });
+  }
+
+  const remaining = MAX_ATTACHMENTS - attachments.length;
+  const busy = saving || downloading !== null;
+
+  function selectFiles(files: File[]) {
+    clearNotice();
+    setError("");
+    if (files.length === 0) return;
+    if (files.length > remaining) {
+      setError(`追加できるのはあと${remaining}件です。`);
+      return;
+    }
+    const result = checkAttachments(files);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    setPending({ type: "add", files });
+  }
+
+  async function confirmChange() {
+    if (!pending || busy) return;
+    await onChange(pending);
+    cancelChange();
+  }
 
   // パネルを閉じたあとに、取得中だった別のファイルを保存しない。
   useEffect(() => () => request.current?.abort(), []);
@@ -30,6 +78,7 @@ export default function TicketAttachments({ teamId, ticketId, attachments }: Pro
   async function download(file: TicketAttachment) {
     if (request.current) return;
     const controller = new AbortController();
+    clearNotice();
     request.current = controller;
     setDownloading(file.id);
     setError("");
@@ -65,13 +114,91 @@ export default function TicketAttachments({ teamId, ticketId, attachments }: Pro
   }
 
   return (
-    <section className="border-t border-slate-200 pt-5 dark:border-slate-700">
-      <h3 className="flex items-center gap-2 font-semibold">
-        添付資料
-        <span className="text-sm font-normal tabular-nums text-slate-500 dark:text-slate-400">
-          {attachments.length}件
-        </span>
-      </h3>
+    <section aria-label="添付資料" className="border-t border-slate-200 pt-5 dark:border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 ref={heading} tabIndex={-1} className="flex items-center gap-2 font-semibold">
+          添付資料
+          <span className="text-sm font-normal tabular-nums text-slate-500 dark:text-slate-400">
+            {attachments.length}件
+          </span>
+        </h3>
+        {canAdd && (
+          <>
+            <input
+              ref={picker} type="file" multiple hidden accept={ATTACHMENT_ACCEPT}
+              onChange={(event) => {
+                selectFiles(Array.from(event.currentTarget.files ?? []));
+                event.currentTarget.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={busy || pending !== null || remaining === 0}
+              onClick={() => picker.current?.click()}
+              className="rounded-lg border border-sky-700 px-3 py-2 text-sm font-semibold text-sky-800 enabled:hover:bg-sky-50 disabled:opacity-50 dark:border-sky-400 dark:text-sky-300 dark:enabled:hover:bg-sky-950"
+            >
+              <span aria-hidden="true">＋ </span>添付を追加
+            </button>
+          </>
+        )}
+      </div>
+      {canAdd && (
+        <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+          {remaining === 0 ? `上限の${MAX_ATTACHMENTS}件に達しました。`
+            : `${ATTACHMENT_LABELS} ／ 1件${MAX_ATTACHMENT_MB}MBまで ／ あと${remaining}件`}
+        </p>
+      )}
+      {pending && (
+        <div
+          className="mt-3 rounded-lg border border-slate-300 p-3 text-sm dark:border-slate-600"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !busy) {
+              event.preventDefault();
+              cancelChange();
+            }
+          }}
+        >
+          {pending.type === "add" ? (
+            <>
+              <p className="font-semibold">追加するファイル</p>
+              <ul className="mt-1 space-y-1">
+                {pending.files.map((file, index) => (
+                  <li key={index} className="wrap-anywhere">{file.name}（{formatSize(file.size)}）</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="wrap-anywhere">
+              「{attachments.find((file) => file.id === pending.attachmentId)?.fileName}」を削除しますか？
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button
+              type="button" disabled={busy}
+              ref={cancelButton} onClick={cancelChange}
+              className="rounded-md border px-3 py-2 disabled:opacity-50"
+            >
+              キャンセル
+            </button>
+            <button
+              type="button" disabled={busy} onClick={confirmChange}
+              className={`rounded-md px-3 py-2 font-semibold text-white disabled:opacity-50 ${pending.type === "add" ? "bg-sky-800" : "bg-red-700"}`}
+            >
+              {saving ? "保存中…" : pending.type === "add" ? "追加する" : "削除する"}
+            </button>
+          </div>
+        </div>
+      )}
+      {notice && (
+        <p
+          role={notice.error ? "alert" : "status"}
+          className={`mt-3 rounded-md p-3 text-sm ${notice.error
+            ? "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+            : "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"}`}
+        >
+          {notice.text}
+        </p>
+      )}
       {attachments.length === 0 ? (
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">添付資料はありません。</p>
       ) : (
@@ -90,7 +217,7 @@ export default function TicketAttachments({ teamId, ticketId, attachments }: Pro
                 type="button"
                 aria-label={`${file.fileName}をダウンロード`}
                 title="ダウンロード"
-                disabled={downloading !== null}
+                disabled={busy || pending !== null}
                 onClick={() => download(file)}
                 className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg border border-slate-200 text-sky-700 hover:bg-sky-50 disabled:cursor-wait disabled:opacity-60 dark:border-slate-600 dark:text-sky-300 dark:hover:bg-slate-800"
               >
@@ -103,6 +230,22 @@ export default function TicketAttachments({ teamId, ticketId, attachments }: Pro
                   </svg>
                 )}
               </button>
+              {file.canDelete && (
+                <button
+                  type="button"
+                  aria-label={`${file.fileName}を削除`}
+                  disabled={busy || pending !== null}
+                  onClick={() => {
+                    setError("");
+                    clearNotice();
+                    setPending({ type: "delete", attachmentId: file.id });
+                    heading.current?.scrollIntoView({ block: "nearest" });
+                  }}
+                  className="h-10 shrink-0 rounded-lg px-2 text-sm font-medium text-red-700 enabled:hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:enabled:hover:bg-red-950"
+                >
+                  削除
+                </button>
+              )}
             </li>
           ))}
         </ul>

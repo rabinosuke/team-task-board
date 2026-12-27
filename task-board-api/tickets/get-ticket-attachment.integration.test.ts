@@ -33,7 +33,7 @@ dbTest("添付は日時順で返す。担当者と添付者を区別し、全件
   expect(detail?.assigneeName).toBe(employeeB.fullName);
   expect(detail?.attachments).toEqual([first, last].map((file) => ({
     id: file.id, fileName: file.fileName, sizeBytes: 3, uploaderName: employeeA.fullName,
-    uploadedAt: file.uploadedAt.toISOString(),
+    uploadedAt: file.uploadedAt.toISOString(), canDelete: false,
   })));
 
   const deletedOnly = randomUUID();

@@ -220,7 +220,7 @@ export type TicketEvent = {
   actorName: string | null;
   occurredAt: string;
 } & (
-  | { eventType: "created" | "approved" }
+  | { eventType: "created" | "approved" | "attachment_added" | "attachment_deleted" }
   | { eventType: "edited"; fields: EditField[] }
   | { eventType: "status_changed"; beforeWorkStatus: WorkStatus; afterWorkStatus: WorkStatus }
   | {
@@ -232,6 +232,7 @@ export type TicketEvent = {
 
 export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
   return value === "created" || value === "approved" || value === "edited" ||
+    value === "attachment_added" || value === "attachment_deleted" ||
     value === "status_changed" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
@@ -248,7 +249,8 @@ function isTicketEvent(value: unknown): value is TicketEvent {
     !("eventType" in value) || !isTicketEventType(value.eventType) ||
     !("actorName" in value) || !isStringOrNull(value.actorName)) return false;
 
-  if (value.eventType === "created" || value.eventType === "approved") {
+  if (value.eventType === "created" || value.eventType === "approved" ||
+      value.eventType === "attachment_added" || value.eventType === "attachment_deleted") {
     return Object.keys(value).length === 3;
   }
   if (value.eventType === "status_changed") {
@@ -396,7 +398,8 @@ function isTicketDetail(
     "archivedAt" in value &&
     (
       value.archivedAt === null ||
-      (typeof value.archivedAt === "string" && !value.canEdit && !value.canChangeStatus)
+      (typeof value.archivedAt === "string" && !value.canEdit && !value.canChangeStatus &&
+        !value.attachments.some((file) => file.canDelete))
     )
   );
 }

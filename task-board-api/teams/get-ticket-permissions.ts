@@ -34,6 +34,7 @@ async function getMemberRules(
       assign: hasMemberGrant(employee, teamId, "assign"),
       editScope: teams.editScope,
       edit: hasMemberGrant(employee, teamId, "edit"),
+      deleteAttachment: hasMemberGrant(employee, teamId, "delete_attachment"),
       selfAssignEnabled: teams.selfAssignEnabled,
       reassignScope: teams.reassignScope,
       reassign: hasMemberGrant(employee, teamId, "reassign"),
@@ -130,8 +131,13 @@ export async function getTicketActionPermissions(
     return leader || scope === "all_members" || (scope === "selected_members" && granted);
   }
 
+  const canEdit = !ticket.archivedAt && allowed(member.editScope, member.edit);
   return {
-    canEdit: !ticket.archivedAt && allowed(member.editScope, member.edit),
+    canEdit,
+    // 添付当時の権限ではなく、現在の編集権限と添付者の社員IDで判定する。
+    canDeleteAttachment: (uploaderId: string) => !ticket.archivedAt && (
+      leader || member.deleteAttachment || (canEdit && uploaderId === employee.employeeId)
+    ),
     assignment: {
       canClaim: unassigned && member.selfAssignEnabled,
       canAssign: unassigned && (leader || member.assign),

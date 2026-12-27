@@ -267,7 +267,7 @@ test("詳細は未割当・説明なしでも取得でき、説明の改行も�
 test("詳細は添付一覧を必須とし、欠落・重複・不正な添付や保存先キーを拒否する", () => {
   const file = {
     id: randomUUID(), fileName: "仕様書.pdf", sizeBytes: 0,
-    uploaderName: null, uploadedAt: "2026-12-27T02:30:00.000Z",
+    canDelete: false, uploaderName: null, uploadedAt: "2026-12-27T02:30:00.000Z",
   };
   const read = (attachments: unknown) => readTicketDetail({ ticket: { ...detail, attachments } });
   expect(read([file]).attachments).toEqual([file]);
@@ -276,6 +276,8 @@ test("詳細は添付一覧を必須とし、欠落・重複・不正な添付�
     Array.from({ length: 6 }, () => ({ ...file, id: randomUUID() })),
     [{ ...file, id: "invalid" }], [{ ...file, sizeBytes: -1 }], [{ ...file, sizeBytes: 10_000_001 }],
     [{ ...file, fileName: "../資料.txt" }], [{ ...file, uploadedAt: "invalid" }],
+    [{ ...file, canDelete: undefined }], [{ ...file, canDelete: "true" }],
+    [{ ...file, uploadedByEmployeeId: randomUUID() }],
     [{ ...file, uploaderName: 1 }], [{ ...file, storageKey: randomUUID() }],
   ]) {
     expect(() => read(invalid)).toThrow();
@@ -286,6 +288,10 @@ test("変更履歴は直接起票と承認を受け取り、非公開の履歴�
   const event = { eventType: "created", actorName: "起票者", occurredAt: "2026-12-27T04:00:00.000Z" };
   const read = (events: unknown) => readTicketDetail({ ticket: { ...detail, events } });
   expect(read([event]).events).toEqual([event]);
+  for (const eventType of ["attachment_added", "attachment_deleted"]) {
+    expect(read([{ ...event, eventType }]).events).toHaveLength(1);
+    expect(() => read([{ ...event, eventType, storageKey: randomUUID() }])).toThrow();
+  }
   expect(read([{ ...event, eventType: "approved", actorName: null }]).events).toHaveLength(1);
   for (const invalid of [
     undefined, null, event, [null], [{ ...event, eventType: "requested" }],

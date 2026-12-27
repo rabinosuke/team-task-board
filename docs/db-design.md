@@ -26,9 +26,9 @@
 | 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
 | チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`work_status`・`completed_at`・`updated_at` だけ更新 |
 | チケット履歴 | なし | 登録、[変更履歴の表示に使う7列](#履歴の公開範囲)だけ検索 |
-| 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列だけ検索 |
+| 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列の検索、削除日時だけ更新 |
 
-[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) では `ticket_attachments.deleted_at` の更新だけを追加した。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -275,6 +275,10 @@ erDiagram
 
 1ファイル1行。開発環境では、ボードAPIにマウントした `ticket_attachments` ボリュームにファイル本体を保存する。DBには保存先キーを記録する。ファイルはDBのトランザクション外にあるため、添付処理中に失敗した場合は作成済みファイルの削除を試みる。プロセス中断や確定時の障害で残ったファイルの照合は今後の課題。
 
+[起票後の追加・削除](../task-board-api/tickets/change-ticket-attachments.ts)は対象のチケットを `FOR UPDATE` でロックし、所属と[権限](../task-board-api/teams/get-ticket-permissions.ts)を再確認する。追加時は現在の有効件数と追加件数の合計で5件の上限を判定する。削除時は対象のチケットID・添付ID・削除日時を照合し、リーダー・編集できる添付者本人・`delete_attachment` を個別付与された人に限り、`deleted_at` を記録する。削除後もファイル本体を保持する。
+
+添付の変更、チケット更新日時、操作履歴を同じトランザクションで確定する。公開後の追加（`attachment_added`）・削除（`attachment_deleted`）は送信単位で1件記録し、操作した人と日時、操作の種類を詳細に表示する。削除したファイルの名前や保存先を履歴からは取得できない。
+
 追加時に形式・1ファイル10MB・1チケット5件を確認する。削除日時が空欄の添付が1件以上あれば、カードにクリップのマークを表示する。通常の詳細とダウンロードではチケットと同じ会社・現役の所属・承認状態を確認する。ダウンロード時にもチームID・チケットID・添付IDの組み合わせと削除日時を照合する。保存先キーはボードAPIの内部でだけ使う。
 
 ### チケット履歴 `ticket_events`
@@ -301,7 +305,7 @@ erDiagram
 | 直接起票（`created`） | 表示 | 対象外 |
 | 起票申請（`requested`）、差し戻し、修正・再提出、取り下げ、却下 | 非表示 | 申請者本人・承認権限者に表示 |
 | 承認 | 承認者・日時・承認した事実のみ表示 | 同じ承認記録を表示 |
-| 直接起票・承認以降の編集、担当変更、ステータス変更、アーカイブ・解除 | 表示 | 対象外 |
+| 直接起票・承認以降の編集、担当変更、ステータス変更、添付追加・削除、アーカイブ・解除 | 表示 | 対象外 |
 
 - **共通条件**　照会のたびに同じ会社・対象チーム・現役の所属を確認し、対象の `tickets.id` と `ticket_events.ticket_id` を照合する。画面ごとに許可した操作だけを検索し、未定義の操作は返さない。操作した社員の氏名は同じ会社の社員情報から取得する。
 - **チケット詳細**　[一覧・詳細の共通条件](../task-board-api/tickets/ticket-query-conditions.ts)で `not_required` または `approved` に限定する。申請中の修正と公開後の編集は別の操作種別で記録する。承認時の変更前の値や理由は通常の詳細に含めない。
@@ -400,7 +404,7 @@ erDiagram
 | チケット番号をいつ振る？ | 申請時に採番する。差し戻し・再提出で同じ番号を使え、取り下げ・却下の番号も履歴に残る |
 | アーカイブ済みの担当チケットは、離脱と解除のときどう扱う？ | チームを外す際の引き継ぎ対象と、解除時の担当者の扱いをセットで決める |
 | 認証の有効期限は？ | 運営者セッションと招待・再設定リンクの有効期間、リンク再発行時の扱いを各機能の設計時に決める |
-| 添付ファイルの保存先と削除時の処理は？ | DBに保存先キーと削除日時を持つ案。保管サービスとファイル本体を消すタイミングを決める |
+| 添付ファイルの保存先と削除時の処理は？ | 開発環境ではボリュームに保存し、DBに保存先キーと削除日時を記録する。本番での保管先・ファイル本体を消すタイミングは未決定 |
 | 管理操作履歴を誰が見られるようにする？ | 運営者・会社管理者・チームリーダーの操作範囲に合わせて、履歴の閲覧範囲を決める |
 
 公開デモの入口・利用権限・初期化に必要なデータは公開デモの設計時に確認する。

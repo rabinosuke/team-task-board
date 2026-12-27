@@ -95,6 +95,17 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
+  test("ボードAPIは添付の削除日時だけを更新でき、行を削除できない", async () => {
+    const result = await getDb().$client.query(`
+      SELECT attname, has_table_privilege('task_board_api', attrelid, 'DELETE') AS can_delete
+      FROM pg_attribute
+      WHERE attrelid = 'public.ticket_attachments'::regclass
+        AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege('task_board_api', attrelid, attnum, 'UPDATE')
+    `);
+    expect(result.rows).toEqual([{ attname: "deleted_at", can_delete: false }]);
+  });
+
   test("ボードAPIは履歴の基本5列と変更前後の値だけを読める", async () => {
     // 差し戻し理由の読み取りは引き続き禁止する。
     const result = await getDb().$client.query(`

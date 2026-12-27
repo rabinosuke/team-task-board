@@ -2,13 +2,13 @@
 
 更新日 2026-12-27
 
-**社員ログイン → 所属チーム一覧 → ボード → 直接起票・起票申請まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。詳細の添付資料欄からファイルをダウンロードできる。
+**社員ログイン → 所属チーム一覧 → ボード → 直接起票・起票申請まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。詳細の添付資料欄でダウンロード・権限に応じた追加と削除ができる。
 
 ## 次にやること
 
-[変更履歴](basic-design.md#変更履歴)は、直接起票・承認・[担当者の変更](basic-design.md#担当者の変更)・[タイトル・説明・期限の編集](basic-design.md#タイトル説明期限の編集)・[ステータスの変更](basic-design.md#ステータスの変更)まで実装済み。[公開範囲](requirements.md#チケットの変更履歴)に従い、通常の詳細には申請・差し戻し・再提出を含めない。承認操作は未実装なので、承認済みの表示には検証用の記録を使用した。
+[変更履歴](basic-design.md#変更履歴)は、直接起票・承認・[担当者の変更](basic-design.md#担当者の変更)・[タイトル・説明・期限の編集](basic-design.md#タイトル説明期限の編集)・[ステータスの変更](basic-design.md#ステータスの変更)・[添付資料の追加と削除](basic-design.md#添付資料)まで実装済み。[公開範囲](requirements.md#チケットの変更履歴)に従い、通常の詳細には申請・差し戻し・再提出を含めない。承認操作は未実装なので、承認済みの表示には検証用の記録を使用した。
 
-1. 次の作業候補は[起票後の添付追加・削除](basic-design.md#添付資料)。編集・削除権限を確認し、保存後は詳細の添付一覧とボードのクリップ表示を更新する。
+1. 次の作業候補は[アーカイブ・解除](basic-design.md#アーカイブ)と[アーカイブ一覧](basic-design.md#アーカイブ一覧画面)。現在はアーカイブ中の担当変更・編集・ステータス変更・添付追加と削除を無効にしている。
 2. [申請画面](basic-design.md#起票申請画面)の実装時に、現在の承認権限の判定、申請履歴の取得、再提出時の修正前後の値の保存、承認時の `approved` の記録を追加する。
 
 ### 申請履歴の実装時に確認すること
@@ -17,7 +17,7 @@
 
 ### その他の未実装項目
 
-社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、並び順の選択・保存、申請の承認・差し戻し、起票後の添付追加・削除、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
+社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、並び順の選択・保存、申請の承認・差し戻し、アーカイブ・解除と一覧、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
 
 ### ボードの表示方法
 
@@ -39,11 +39,12 @@
 | 一覧と詳細の閲覧条件 | [共通の検索条件](../task-board-api/tickets/ticket-query-conditions.ts)で現役メンバー・会社・チーム・承認状態を確認する。アーカイブ除外と完了後14日の制限はボード一覧だけに適用する。 |
 | 起票・申請 | [権限判定](../task-board-api/teams/get-ticket-permissions.ts) → [起票API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts) → [入力検査](../task-board-api/tickets/validate-ticket.ts) → [登録](../task-board-api/tickets/create-ticket.ts)。保存直前にも所属と権限を確認し、直接起票と申請が画面の表示後に切り替わった場合は409で止める。 |
 | 添付 | [共通の入力ルール](../task-board-api/contracts/attachments.ts)で最大5件・1件10MBまでのPDF・PNG・JPEG・TXTに制限する。APIではファイルの中身も検査する。 |
+| 添付の追加・削除 | [追加・削除処理](../task-board-api/tickets/change-ticket-attachments.ts)で保存時の権限と件数を確認する。追加は編集権限、削除は添付者本人の現在の編集権限、リーダー、個別権限のいずれか。削除後もファイル本体は保持する。 |
 | 添付の閲覧 | [一覧](../frontend/app/teams/%5BteamId%5D/board/ticket-attachments.tsx)は詳細応答の添付情報を表示する。[ダウンロード](../task-board-api/tickets/get-ticket-attachment.ts)で閲覧条件を再確認してファイルを開く。 |
 | タイトル・説明・期限の編集 | [編集フォーム](../frontend/app/teams/%5BteamId%5D/board/ticket-edit-form.tsx) → [PATCH](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts) → [保存と履歴](../task-board-api/tickets/edit-ticket.ts)。担当変更と共通の[入口](../task-board-api/tickets/with-ticket-change.ts)で所属と送信元を確認する。 |
 | ステータス変更 | [詳細の操作](../frontend/app/teams/%5BteamId%5D/board/ticket-status.tsx)・[ドラッグ](../frontend/app/teams/%5BteamId%5D/board/use-ticket-drag.ts) → [PATCH](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/status/route.ts) → [作業フェーズ・完了日時・履歴の保存](../task-board-api/tickets/change-ticket-status.ts)。別の担当行や同じ列には移せない。 |
 | 担当変更 | [詳細の担当欄](../frontend/app/teams/%5BteamId%5D/board/ticket-assignment.tsx) → [PATCH](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/assignee/route.ts) → [更新・履歴保存](../task-board-api/tickets/change-ticket-assignee.ts)。競合時は409で最新の詳細を返す。 |
-| 変更履歴 | [履歴取得](../task-board-api/tickets/list-ticket-events.ts)は添付とは別に検索する。通常の詳細APIの `ticket.events` に起票・承認・担当変更・編集・ステータス変更を含め、[右パネル](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)で操作した人と日時を表示する。 |
+| 変更履歴 | [履歴取得](../task-board-api/tickets/list-ticket-events.ts)は添付とは別に検索する。通常の詳細APIの `ticket.events` に起票・承認・担当変更・編集・ステータス変更・添付追加と削除を含め、[右パネル](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)で操作した人と日時を表示する。 |
 | チケット詳細 | [詳細API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)が所属確認後に[1件検索](../task-board-api/tickets/get-ticket-detail.ts)を呼ぶ。[APIテスト](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.test.ts)と[DB結合テスト](../task-board-api/tickets/get-ticket-detail.integration.test.ts)で認証・閲覧条件・エラー時の応答を確認する。 |
 | 起票フォームとカード | [フォーム](../frontend/app/teams/%5BteamId%5D/board/ticket-form.tsx)が権限に応じてボタンと担当者欄を切り替える。[通信処理](../frontend/app/teams/%5BteamId%5D/board/ticket-api.ts)が起票と詳細取得の応答を確認する。[カード](../frontend/app/teams/%5BteamId%5D/board/ticket-card.tsx)が担当者とクリップを表示する。[詳細パネル](../frontend/app/teams/%5BteamId%5D/board/ticket-detail-panel.tsx)はボードと完了済み一覧で共用し、各画面に1つ置く。 |
 | 画面 | [一覧](../frontend/app/page.tsx)と[ボード](../frontend/app/teams/%5BteamId%5D/board/page.tsx)は[ボードAPIへの通信](../frontend/lib/task-board/teams-api.ts)を利用する。ボードは1回の取得で `{ team, columns }` を受け取り、各列の `tickets` を順番に描画する。 |
@@ -54,10 +55,16 @@
 
 - 別のMacでは[初回セットアップ](../README.md#初回セットアップ)から始める。更新前の環境では[更新手順](../README.md#チームapi移行前の環境を更新するとき)を確認する。既存環境で更新済みなら `docker compose up -d` で起動する。
 - [0006](../platform-api/drizzle/0006_add_team_creation_grants.sql) でチーム作成権限を専用テーブルに移し、[0007](../platform-api/drizzle/0007_retire_platform_teams.sql) で一致を確認して旧列を削除した。共通基盤からチーム・所属を読む権限と旧チームAPIは廃止済み。手動の権限付与は不要。
-- [0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票用テーブルと権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べるために `ticket_id` と `deleted_at` の参照を許可した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) で添付一覧とダウンロードに必要な6列を追加で参照できるようにした。[0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で変更履歴の基本5列、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で変更前後の2列の参照とチケットの担当者・更新日時の更新を許可した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) でタイトル・説明・期限の更新権限を追加し、[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で作業フェーズ・完了日時の更新を許可した。実ファイルは[添付用ボリューム](../README.md#起票と添付資料)に保存する。バックアップにはDBと実ファイルの両方が必要。
+- [0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票用テーブルと権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べるために `ticket_id` と `deleted_at` の参照を許可した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) で添付一覧とダウンロードに必要な6列を追加で参照できるようにした。[0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で変更履歴の基本5列、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で変更前後の2列の参照とチケットの担当者・更新日時の更新を許可した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) でタイトル・説明・期限の更新権限を追加し、[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で作業フェーズ・完了日時の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) で添付の削除日時の更新を許可した。実ファイルは[添付用ボリューム](../README.md#起票と添付資料)に保存する。バックアップにはDBと実ファイルの両方が必要。
 - DBのデータと `.env` はGitに含まれない。新しいDBには社員やチケットが入っていない。テストDBは停止すると空になる。
 
 ## 確認結果
+
+### 2026年12月27日（起票後の添付追加・削除）
+
+- 開発用DBとテスト用DBに0015を適用。Nginxで起票後の添付追加にも起票と同じ上限を設定した。Drizzle履歴検査、3アプリの型チェック、フロントのESLint、共通部品6件・共通基盤17件・ボードAPI 109件・フロント6件の計138件が成功。
+- [結合テスト](../task-board-api/tickets/change-ticket-attachments.integration.test.ts)で編集権限の解除、削除の個別許可、同時追加・削除、保存失敗時の取り消し、削除後の取得拒否とファイル本体の保持を確認した。
+- Chromeで編集者・リーダー・削除だけを許可した人・閲覧者を比較。10MB・空ファイル・5件の上限、ファイル内容の照合、競合、通信失敗、クリップの表示と解除、スマホ幅、完了済み一覧からの操作を確認した。
 
 ### 2026年12月27日（完了済みチケット一覧）
 

@@ -1,4 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isUuid } from "@team-task-board/validation";
+import { changeTicketAttachments } from "../../../../../../../../tickets/change-ticket-attachments";
+import { withTicketChange } from "../../../../../../../../tickets/with-ticket-change";
 import { withTeamAccess } from "../../../../../../../../teams/with-team-access";
 import { getTicketAttachment } from "../../../../../../../../tickets/get-ticket-attachment";
 
@@ -23,4 +26,16 @@ export function GET(request: NextRequest, { params }: { params: Promise<Attachme
       },
     });
   }, "添付資料が見つかりません。");
+}
+
+export function DELETE(request: NextRequest, { params }: { params: Promise<AttachmentParams> }) {
+  return withTicketChange(request, params, async (employee, teamId, ticketId) => {
+    const { attachmentId } = await params;
+    if (!isUuid(attachmentId)) return "missing";
+    const result = await changeTicketAttachments(employee, teamId, ticketId, { type: "delete", attachmentId });
+    if (result === "forbidden") {
+      return NextResponse.json({ message: "添付資料を削除できません。" }, { status: 403 });
+    }
+    return result;
+  });
 }

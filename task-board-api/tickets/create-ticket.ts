@@ -1,10 +1,5 @@
-// 添付ファイルの保存先キーを生成する。
-import { randomUUID } from "node:crypto";
-
-// ファイルの作成・削除に使用する。
-import { open, unlink } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-
+import { isAbsolute } from "node:path";
+import { storeTicketAttachments } from "./store-ticket-attachments";
 // DB操作に使用する関数。
 import { and, eq, sql } from "drizzle-orm";
 
@@ -17,10 +12,7 @@ import { getDb } from "@team-task-board/db-client";
 // 使用するテーブル定義。
 import { teams, teamMemberships } from "../db/schema/teams";
 import { tickets } from "../db/schema/tickets";
-import {
-  ticketEvents,
-  ticketAttachments,
-} from "../db/schema/ticket-creation";
+import { ticketEvents } from "../db/schema/ticket-creation";
 
 // 所属確認と権限確認に使用する関数。
 import { activeMembershipCondition } from "../teams/active-membership";
@@ -203,57 +195,7 @@ export async function createTicket(
     });
 
     // 9. 添付資料を保存する。
-    // 保存したファイルのパスを記録する配列。
-    const createdFiles: string[] = [];
-
-    try {
-      // 添付資料を1件ずつ処理する。
-      for (const { file, mediaType } of input.attachments) {
-
-        // ファイル固有の保存先キーを生成する。
-        const storageKey = randomUUID();
-
-        // 保存先フォルダとキーを結合する。
-        const path = join(root, storageKey);
-
-        // 新しいファイルを作成する。
-        const handle = await open(path, "wx", 0o600);
-
-        // 作成したファイルのパスを記録する。
-        createdFiles.push(path);
-
-        try {
-          // ファイル本体を書き込む。
-          await handle.writeFile(
-            new Uint8Array(await file.arrayBuffer()),
-          );
-        } finally {
-          // ファイルを閉じる。
-          await handle.close();
-        }
-
-        // 添付資料の情報をDBに登録する。
-        await tx.insert(ticketAttachments).values({
-          ticketId: ticket.id,
-          uploadedByEmployeeId: employee.employeeId,
-          fileName: file.name,
-          mediaType,
-          sizeBytes: file.size,
-          storageKey,
-        });
-      }
-
-    } catch (error) {
-
-      // 添付処理に失敗した場合は、
-      // 今回作成したファイルの削除を試みる。
-      await Promise.allSettled(
-        createdFiles.map((path) => unlink(path)),
-      );
-
-      // エラーを発生させてDBの登録を取り消す。
-      throw error;
-    }
+    await storeTicketAttachments(tx, root, ticket.id, employee.employeeId, input.attachments);
 
     // 10. 登録成功の結果を返す。
     // トランザクションが確定するとroute.tsに結果が渡る。

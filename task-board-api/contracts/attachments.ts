@@ -26,6 +26,7 @@ export type TicketAttachment = {
   fileName: string;
   sizeBytes: number;
   uploaderName: string | null;
+  canDelete: boolean;
   uploadedAt: string;
 };
 
@@ -44,7 +45,7 @@ export function isTicketAttachmentList(value: unknown): value is TicketAttachmen
       !Number.isInteger(item.sizeBytes) || item.sizeBytes < 0 || item.sizeBytes > MAX_ATTACHMENT_BYTES ||
       !(item.uploaderName === null || typeof item.uploaderName === "string") ||
       typeof item.uploadedAt !== "string" || !Number.isFinite(Date.parse(item.uploadedAt)) ||
-      "storageKey" in item
+      typeof item.canDelete !== "boolean" || "uploadedByEmployeeId" in item || "storageKey" in item
     ) return false;
     ids.add(item.id);
   }

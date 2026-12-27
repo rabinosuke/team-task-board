@@ -114,6 +114,30 @@ async function patchTicket(url: string, ticketId: string, change: AssignmentChan
   return { status: response.status, ticket: await readSelectedTicket(response, ticketId) };
 }
 
+export type AttachmentChange =
+  | { type: "add"; files: File[] }
+  | { type: "delete"; attachmentId: string };
+
+export async function sendAttachmentChange(teamId: string, ticketId: string, change: AttachmentChange) {
+  const url = `${ticketUrl(teamId, ticketId)}/attachments`;
+  const signal = AbortSignal.timeout(60000);
+  let response: Response;
+  if (change.type === "add") {
+    const body = new FormData();
+    for (const file of change.files) body.append("attachments", file);
+    response = await fetch(url, { method: "POST", body, signal });
+  } else {
+    response = await fetch(`${url}/${encodeURIComponent(change.attachmentId)}`, { method: "DELETE", signal });
+  }
+  if (response.status === 200 || response.status === 409) {
+    return { status: response.status, ticket: await readSelectedTicket(response, ticketId) };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  const message = response.status === 400 || response.status === 413
+    ? errorMessage(response.status, body) : null;
+  return { status: response.status, ticket: null, message };
+}
+
 // ファイル本体は一覧を開いた時点では取得しない。
 export async function fetchTicketAttachment(
   teamId: string,
