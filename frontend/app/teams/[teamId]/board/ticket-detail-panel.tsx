@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import type { TicketDetail } from "@team-task-board/board-contracts/tickets";
 import { fetchTicketDetail } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
+import TicketAttachments from "./ticket-attachments";
 
 type TicketDetailPanelProps = {
   teamId: string;
@@ -126,6 +127,13 @@ export default function TicketDetailPanel({
                   : "説明なし"}
               </p>
             </section>
+
+            <TicketAttachments
+              key={detail.ticket.id}
+              teamId={teamId}
+              ticketId={detail.ticket.id}
+              attachments={detail.ticket.attachments}
+            />
           </div>
         )}
 

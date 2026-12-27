@@ -42,16 +42,17 @@ export async function sendCreateTicketRequest(teamId: string, formData: FormData
   return { ok: true, ticket: readCreatedTicket(body) } as const;
 }
 
+function ticketUrl(teamId: string, ticketId: string) {
+  return `/api/teams/${encodeURIComponent(teamId)}/tickets/${encodeURIComponent(ticketId)}`;
+}
+
 // カードを押したときに、選んだチケットを1件取得する。
 export async function fetchTicketDetail(
   teamId: string,
   ticketId: string,
   signal: AbortSignal,
 ) {
-  const team = encodeURIComponent(teamId);
-  const id = encodeURIComponent(ticketId);
-
-  const response = await fetch(`/api/teams/${team}/tickets/${id}`, {
+  const response = await fetch(ticketUrl(teamId, ticketId), {
     method: "GET",
     cache: "no-store",
     signal,
@@ -69,4 +70,22 @@ export async function fetchTicketDetail(
   }
 
   return { ok: true, ticket } as const;
+}
+
+// ファイル本体は一覧を開いた時点では取得しない。
+export async function fetchTicketAttachment(
+  teamId: string,
+  ticketId: string,
+  attachmentId: string,
+  signal: AbortSignal,
+) {
+  const url = `${ticketUrl(teamId, ticketId)}/attachments/${encodeURIComponent(attachmentId)}`;
+  const response = await fetch(url, { cache: "no-store", signal });
+  if (response.status !== 200) {
+    return { ok: false, status: response.status } as const;
+  }
+  if (response.headers.get("Content-Type") !== "application/octet-stream") {
+    throw new Error("添付資料の応答形式が正しくありません。");
+  }
+  return { ok: true, blob: await response.blob() } as const;
 }

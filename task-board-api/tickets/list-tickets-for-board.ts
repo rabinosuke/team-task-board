@@ -16,7 +16,7 @@ import { employees } from "../../platform-api/db/schema/accounts";
 
 // ログイン中の社員が現在もチームに所属しているか確認する。
 import { teamMemberships } from "../db/schema/teams";
-import { ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
+import { activeTicketAttachment, ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
 
 // チケットテーブルの定義を読み込む。
 import { tickets } from "../db/schema/tickets";
@@ -46,8 +46,7 @@ export async function listTicketsForBoard(
       hasAttachments: sql<boolean>`EXISTS (
         SELECT 1
         FROM ${ticketAttachments}
-        WHERE ${ticketAttachments.ticketId} = ${tickets.id}
-          AND ${ticketAttachments.deletedAt} IS NULL
+        WHERE ${activeTicketAttachment}
       )`,
     })
 

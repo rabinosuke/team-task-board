@@ -71,6 +71,13 @@
       "when": 1797897803580,
       "tag": "0009_grant_board_attachment_presence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798356287097,
+      "tag": "0010_grant_ticket_attachment_reads",
+      "breakpoints": true
     }
   ]
 }

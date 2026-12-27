@@ -1,7 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
+import { ticketAttachments } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
 import { activeMembershipCondition } from "../teams/active-membership";
 
@@ -14,6 +15,12 @@ export const ticketFields = {
   assigneeName: employees.fullName,
   dueDate: tickets.dueOn,
 };
+
+// クリップ・詳細一覧・ダウンロードで同じ添付を対象にする。
+export const activeTicketAttachment = and(
+  eq(ticketAttachments.ticketId, tickets.id),
+  isNull(ticketAttachments.deletedAt),
+);
 
 // チームに公開されたチケットの検索条件を組み立てる。
 // 完了後の日数やアーカイブによる絞り込みは、表示する画面ごとに決める。

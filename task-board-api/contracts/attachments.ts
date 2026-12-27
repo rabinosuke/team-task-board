@@ -1,3 +1,5 @@
+import { isUuid } from "@team-task-board/validation";
+
 // 画面・起票API・DB定義で同じ制限を使う。1MBは100万バイト。
 export const MAX_ATTACHMENTS = 5;
 export const MAX_ATTACHMENT_MB = 10;
@@ -18,6 +20,37 @@ export const ATTACHMENT_FORMAT_ERROR = `${ATTACHMENT_LABELS}形式のファイ�
 
 type Attachment = { file: File; mediaType: typeof formats[number]["mediaType"] };
 
+// 詳細画面に公開する情報。ファイルの保存先は含めない。
+export type TicketAttachment = {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  uploaderName: string | null;
+  uploadedAt: string;
+};
+
+function isFileName(name: unknown): name is string {
+  return typeof name === "string" && name.length > 0 && !/[\x00-\x1f/\\]/.test(name);
+}
+
+// 添付がない場合も、詳細APIは空の配列を返す。
+export function isTicketAttachmentList(value: unknown): value is TicketAttachment[] {
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS) return false;
+  const ids = new Set<string>();
+  for (const item of value) {
+    if (
+      !item || !isUuid(item.id) || ids.has(item.id) ||
+      !isFileName(item.fileName) ||
+      !Number.isInteger(item.sizeBytes) || item.sizeBytes < 0 || item.sizeBytes > MAX_ATTACHMENT_BYTES ||
+      !(item.uploaderName === null || typeof item.uploaderName === "string") ||
+      typeof item.uploadedAt !== "string" || !Number.isFinite(Date.parse(item.uploadedAt)) ||
+      "storageKey" in item
+    ) return false;
+    ids.add(item.id);
+  }
+  return true;
+}
+
 // ファイル名から期待する形式を判定する。ファイル本体はAPIで別途確認する。
 export function checkAttachments(files: File[]) {
   if (files.length > MAX_ATTACHMENTS) {
@@ -26,7 +59,7 @@ export function checkAttachments(files: File[]) {
 
   const attachments: Attachment[] = [];
   for (const file of files) {
-    if (!file.name || /[\x00-\x1f/\\]/.test(file.name)) {
+    if (!isFileName(file.name)) {
       return { ok: false, message: "添付資料のファイル名が正しくありません。" } as const;
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {

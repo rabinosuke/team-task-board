@@ -29,7 +29,7 @@
 | --- | --- |
 | [teams.ts](../task-board-api/contracts/teams.ts) | チームID・名前・役割の区分と、一覧・詳細・一覧画面の権限の形式 |
 | [tickets.ts](../task-board-api/contracts/tickets.ts) | 作業フェーズ、起票権限・担当者候補、カード・列・ボード・起票結果・チケット詳細の応答形式。列の重複や申請状態と作業フェーズの不一致を検出する |
-| [attachments.ts](../task-board-api/contracts/attachments.ts) | 添付の件数・容量・対応形式、ファイル選択欄の拡張子、ファイル名の検査 |
+| [attachments.ts](../task-board-api/contracts/attachments.ts) | 添付の件数・容量・対応形式、ファイル選択欄の拡張子、ファイル名と詳細の添付一覧の検査 |
 
 セッション照合は共通基盤、所属・操作権限の判定と担当者名の取得はボードAPI、エラー時の画面遷移とカードの表示はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
 
@@ -61,7 +61,8 @@
 | 所属チームを一覧表示 | `GET /api/teams` | ボードAPI。本人の所属チームと、画面で使う権限を返す |
 | チーム情報を単独で取得 | `GET /api/teams/{teamId}` | ボードAPI。閲覧できる場合に `{ team }` を返す |
 | チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, columns }` でチーム名・役割・[本人の社員ID](#ボードでの担当者名の取得)・起票権限・担当者候補と列ごとのカードを返す |
-| チケット詳細を1件取得 | `GET /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。閲覧できる場合は `200` と `{ ticket }` を返す |
+| チケット詳細を1件取得 | `GET /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。閲覧できる場合は `200` と添付一覧を含む `{ ticket }` を返す |
+| 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
 ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード画面をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
@@ -343,8 +344,9 @@
 
 ### 添付資料
 
-- チケット詳細の「添付資料」欄に、ファイル名・サイズ・添付者・添付日時を一覧表示する。
-- チケットを閲覧できる人は、一覧からファイルをダウンロードできる。
+- [詳細取得](../task-board-api/tickets/get-ticket-detail.ts)は削除済みを除外し、`ticket.attachments` に `id`・`fileName`・`sizeBytes`・`uploaderName`・`uploadedAt` を返す。添付がない場合は空配列を返す。保存先キーは応答に含めない。
+- [添付資料欄](../frontend/app/teams/%5BteamId%5D/board/ticket-attachments.tsx)はファイル名・サイズ・添付者・添付日時（日本時間）を添付日時の古い順に表示する。同時刻なら添付IDの昇順とする。添付者名を取得できない場合は「氏名未取得」と表示する。
+- チケットを閲覧できる人は一覧からファイルをダウンロードできる。ボタンを押した時点で[所属・承認状態・添付先・削除日時](../task-board-api/tickets/get-ticket-attachment.ts)を再確認する。未認証は401、閲覧対象外・該当なしは404、保存先の障害は503とする。成功時は元のファイル名で保存し、失敗時のメッセージはファイルに保存しない。
 - チケットを編集できる人に「添付を追加」を表示する。添付資料の削除を許可されている人には、対象ファイルに「削除」を表示する。
 
 ### 変更履歴

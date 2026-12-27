@@ -45,6 +45,7 @@ dbTest("選んだ1件の説明・期限・担当者名を返し、未割当で�
     assigneeName: employeeA.fullName,
     dueDate: "2026-12-31",
     archivedAt: null,
+    attachments: [],
   });
   expect(await getTicketDetail(viewer, teamId, unassignedId)).toMatchObject({
     id: unassignedId,

@@ -225,6 +225,7 @@ const detail: TicketDetail = {
   assigneeName: null,
   dueDate: null,
   archivedAt: null,
+  attachments: [],
 };
 
 test("詳細は未割当・説明なしでも取得でき、説明の改行も保持する", () => {
@@ -232,6 +233,24 @@ test("詳細は未割当・説明なしでも取得でき、説明の改行も�
 
   const withDescription = { ...detail, description: "確認事項\n・担当者と期限" };
   expect(readTicketDetail({ ticket: withDescription })).toEqual(withDescription);
+});
+
+test("詳細は添付一覧を必須とし、欠落・重複・不正な添付や保存先キーを拒否する", () => {
+  const file = {
+    id: randomUUID(), fileName: "仕様書.pdf", sizeBytes: 0,
+    uploaderName: null, uploadedAt: "2026-12-27T02:30:00.000Z",
+  };
+  const read = (attachments: unknown) => readTicketDetail({ ticket: { ...detail, attachments } });
+  expect(read([file]).attachments).toEqual([file]);
+  for (const invalid of [
+    undefined, null, [null], [file, file],
+    Array.from({ length: 6 }, () => ({ ...file, id: randomUUID() })),
+    [{ ...file, id: "invalid" }], [{ ...file, sizeBytes: -1 }], [{ ...file, sizeBytes: 10_000_001 }],
+    [{ ...file, fileName: "../資料.txt" }], [{ ...file, uploadedAt: "invalid" }],
+    [{ ...file, uploaderName: 1 }], [{ ...file, storageKey: randomUUID() }],
+  ]) {
+    expect(() => read(invalid)).toThrow();
+  }
 });
 
 test("詳細の項目不足や不正な番号・フェーズ・説明を拒否する", () => {

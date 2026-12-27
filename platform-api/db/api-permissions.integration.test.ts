@@ -64,7 +64,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
   });
 
   // 添付資料の読み取り権限を確認する。
-  test("ボードAPIが読める添付資料の列はチケットIDと削除日時だけ", async () => {
+  test("ボードAPIは添付の有無・一覧・ダウンロードに必要な列だけを読める", async () => {
 
     // ボードAPIがSELECTできるカラム名を取得する。
     const result = await getDb().$client.query(`
@@ -82,10 +82,16 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       ORDER BY attname
     `);
 
-    // 読み取れるカラムが以下の2つだけか確認する。
+    // ファイルは常にダウンロードとして返すので、media_type の参照は不要。
     expect(result.rows).toEqual([
       { attname: "deleted_at" },
+      { attname: "file_name" },
+      { attname: "id" },
+      { attname: "size_bytes" },
+      { attname: "storage_key" },
       { attname: "ticket_id" },
+      { attname: "uploaded_at" },
+      { attname: "uploaded_by_employee_id" },
     ]);
   });
   // チームテーブルの更新権限を確認する。

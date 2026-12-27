@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { readTicketDetail } from "@team-task-board/board-contracts/tickets";
+import { readTicketDetail, type TicketDetail } from "@team-task-board/board-contracts/tickets";
 import { getDb } from "@team-task-board/db-client";
 import { findTeamForEmployee } from "../../../../../../teams/list-teams-for-employee";
 import { getTicketDetail } from "../../../../../../tickets/get-ticket-detail";
@@ -55,7 +55,8 @@ const ticket = {
   assigneeName: null,
   dueDate: null,
   archivedAt: "2026-12-01T00:00:00.000Z",
-} as const;
+  attachments: [],
+} satisfies TicketDetail;
 
 // 共通基盤の認証APIをテスト用に置き換える。
 const sessionApi = vi.fn();

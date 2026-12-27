@@ -1,4 +1,5 @@
 import { isUuid } from "@team-task-board/validation";
+import { isTicketAttachmentList, type TicketAttachment } from "./attachments";
 import { readTeam, type TeamSummary } from "./teams";
 
 // DBと通信に使う作業フェーズのコード。列の表示順はボードAPIが決める。
@@ -143,6 +144,9 @@ export type TicketDetail = TicketBase & {
 
   // アーカイブ日時。未アーカイブの場合はnull。
   archivedAt: string | null;
+
+  // 削除されていない添付資料の一覧。
+  attachments: TicketAttachment[];
 };
 
 // チケット詳細取得APIが返す応答全体の型。
@@ -214,6 +218,8 @@ function isTicketDetail(
       value.description === null ||
       typeof value.description === "string"
     ) &&
+
+    "attachments" in value && isTicketAttachmentList(value.attachments) &&
 
     // アーカイブ日時がnullまたは文字列であることを確認する。
     "archivedAt" in value &&

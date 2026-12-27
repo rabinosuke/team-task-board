@@ -19,16 +19,16 @@
 | 対象 | 共通基盤 | ボード |
 | --- | --- | --- |
 | 会社 | 検索 | なし |
-| 社員 | 検索 | [担当者名の参照](#担当者名の参照)用に `id`、`company_id`、`full_name` の3列だけ検索 |
+| 社員 | 検索 | [担当者名](#担当者名の参照)と添付者名の参照用に `id`、`company_id`、`full_name` の3列だけ検索 |
 | 社員セッション | 検索・登録 | なし |
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番用の `last_ticket_no` 列だけ更新 |
 | 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
 | チケット | なし | 検索・登録 |
 | チケット履歴 | なし | 登録 |
-| 添付資料 | なし | 登録、`ticket_id` と `deleted_at` の2列だけ検索 |
+| 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列だけ検索 |
 
-[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。履歴や添付ファイル名などを詳細画面で読むための権限は未付与。必要な列を決めてから新しいマイグレーションと[権限テスト](../platform-api/db/api-permissions.integration.test.ts)に追加する。
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴の読み取りは未付与。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -274,7 +274,7 @@ erDiagram
 
 1ファイル1行。開発環境では、ボードAPIにマウントした `ticket_attachments` ボリュームにファイル本体を保存する。DBには保存先キーを記録する。ファイルはDBのトランザクション外にあるため、添付処理中に失敗した場合は作成済みファイルの削除を試みる。プロセス中断や確定時の障害で残ったファイルの照合は今後の課題。
 
-追加時に形式・1ファイル10MB・1チケット5件を確認する。削除日時が空欄の添付が1件以上あれば、カードにクリップのマークを表示する。閲覧・ダウンロードではチケットと同じ組織・申請の閲覧条件を確認する。
+追加時に形式・1ファイル10MB・1チケット5件を確認する。削除日時が空欄の添付が1件以上あれば、カードにクリップのマークを表示する。通常の詳細とダウンロードではチケットと同じ会社・現役の所属・承認状態を確認する。ダウンロード時にもチームID・チケットID・添付IDの組み合わせと削除日時を照合する。保存先キーはボードAPIの内部でだけ使う。
 
 ### チケット履歴 `ticket_events`
 

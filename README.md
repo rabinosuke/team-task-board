@@ -60,7 +60,7 @@ docker compose up -d
 
 ### 起票と添付資料
 
-起票には [0008](platform-api/drizzle/0008_add_ticket_creation.sql)、ボードでのクリップ表示には [0009](platform-api/drizzle/0009_grant_board_attachment_presence.sql) までの適用が必要です。既存環境は[DBの変更を反映する](#dbの変更を反映する)の手順で更新してください。
+起票には [0008](platform-api/drizzle/0008_add_ticket_creation.sql)、ボードでのクリップ表示には [0009](platform-api/drizzle/0009_grant_board_attachment_presence.sql)、チケット詳細と添付のダウンロードには [0010](platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) までの適用が必要です。既存環境は[DBの変更を反映する](#dbの変更を反映する)の手順で更新してください。
 
 既に起動中の環境でボードAPIやNginxの設定を変更した場合は、プロジェクト直下で `docker compose up -d --no-deps --force-recreate task-board-api nginx` を実行すると、この2サービスだけを再作成して設定を反映できます。再作成中は一時的に画面に接続できなくなります。
 

@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withEmployeeSession } from "../platform/with-employee-session";
 import { findTeamForEmployee } from "./list-teams-for-employee";
 
-// チーム詳細・ボード・チケット詳細の取得で使う共通処理。
+// チーム・ボード・チケット・添付の取得で使う共通処理。
 export function withTeamAccess<T>(
   request: NextRequest,
   params: Promise<{ teamId: string }>,
@@ -42,6 +42,9 @@ export function withTeamAccess<T>(
         { status: 404 },
       );
     }
+
+    // ダウンロードのバイナリ応答は、そのまま返す。
+    if (result instanceof NextResponse) return result;
 
     // 取得したデータをJSON形式で返す。
     return NextResponse.json(result);
