@@ -10,6 +10,7 @@ import { dbTest } from "../test/board-db-test";
 import { addTicket, login, patchRequest } from "../test/ticket-change-test";
 import { changeTicketAssignee } from "./change-ticket-assignee";
 import { getTicketDetail } from "./get-ticket-detail";
+import { listCompletedTickets } from "./list-completed-tickets";
 import { listTicketsForBoard } from "./list-tickets-for-board";
 
 function change(expectedWorkStatus: WorkStatus, workStatus: WorkStatus, expectedAssigneeEmployeeId: string | null = null) {
@@ -65,8 +66,11 @@ dbTest("完了から14日経過後も詳細から戻せる。再完了時は新�
     { ticketId: id, actorEmployeeId: employeeA.id, eventType: "approved", beforeValues: { workStatus: "非公開" } },
   ]);
   expect(await listTicketsForBoard(viewer, teamId)).toEqual([]);
+  const [original] = await listCompletedTickets(viewer, teamId);
+  expect(original.id).toBe(id);
   expect((await getTicketDetail(viewer, teamId, id))?.canChangeStatus).toBe(true);
   expect((await patch(teamId, id, change("done", "todo"))).status).toBe(200);
+  expect(await listCompletedTickets(viewer, teamId)).toEqual([]);
   const result = await patch(teamId, id, change("todo", "done"));
   const ticket = readTicketDetail(await result.json());
   expect(ticket.events.map((e) => e.eventType)).toEqual(["approved", "status_changed", "status_changed"]);
@@ -74,6 +78,9 @@ dbTest("完了から14日経過後も詳細から戻せる。再完了時は新�
   const [saved] = await setupDb.select({ recent: sql<boolean>`${tickets.completedAt} > now() - interval '1 minute'` })
     .from(tickets).where(eq(tickets.id, id));
   expect(saved.recent).toBe(true);
+  const completed = await listCompletedTickets(viewer, teamId);
+  expect(completed.map((row) => row.id)).toEqual([id]);
+  expect(completed[0].completedAt > original.completedAt).toBe(true);
   expect(await listTicketsForBoard(viewer, teamId)).toMatchObject([{ id, workStatus: "done" }]);
 });
 

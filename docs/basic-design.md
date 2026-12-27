@@ -28,7 +28,7 @@
 | 置き場所 | ボードが定義する内容 |
 | --- | --- |
 | [teams.ts](../task-board-api/contracts/teams.ts) | チームID・名前・役割の区分と、一覧・詳細・一覧画面の権限の形式 |
-| [tickets.ts](../task-board-api/contracts/tickets.ts) | 作業フェーズ、起票権限・担当者候補、カード・列・ボード・起票結果・チケット詳細の応答形式。列の重複や申請状態と作業フェーズの不一致を検出する |
+| [tickets.ts](../task-board-api/contracts/tickets.ts) | 作業フェーズ、起票権限・担当者候補、カード・列・ボード・完了済み一覧・起票結果・チケット詳細の応答形式。列の重複や申請状態と作業フェーズの不一致を検出する |
 | [attachments.ts](../task-board-api/contracts/attachments.ts) | 添付の件数・容量・対応形式、ファイル選択欄の拡張子、ファイル名と詳細の添付一覧の検査 |
 
 セッション照合は共通基盤、所属・操作権限の判定と担当者名の取得はボードAPI、エラー時の画面遷移とカードの表示はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | 共通基盤でセッションを発行・照合する | [session-token.ts](../platform-api/platform/auth/session-token.ts) | 乱数の生成、Cookieの文字種・長さの検査、照合用ハッシュの計算。期限と失効はDB照合時に確認する |
 | ボードAPIで一覧・詳細・ボードを読む | [withEmployeeSession](../task-board-api/platform/with-employee-session.ts) | 社員セッションを照合する。未認証は401、取得障害は503。成功・失敗とも応答をキャッシュしない |
-| チームを指定して詳細・ボードを読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | 上記の本人確認後にチームIDの形式と現在の所属を確認し、閲覧可能な場合だけ検索処理を呼ぶ |
+| チームを指定して詳細・ボード・完了済み一覧を読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | 上記の本人確認後にチームIDの形式と現在の所属を確認し、閲覧可能な場合だけ検索処理を呼ぶ |
 | チーム・チケットのSQLを組み立てる | [activeMembershipCondition](../task-board-api/teams/active-membership.ts) | 会社IDと社員IDが一致し、脱退日時が空であること。チーム検索のWHEREとチケット検索のJOINの両方で使う |
 | 通常のチケットを検索する | [ticketQueryConditions](../task-board-api/tickets/ticket-query-conditions.ts) | 現在の所属、担当者の会社と社員ID、指定チームと承認状態を一覧・詳細で共有する |
 | 起票方法と担当者の指定可否を調べる | [getTicketPermissions](../task-board-api/teams/get-ticket-permissions.ts) | ボード表示、起票受付、チーム行をロックした後の再確認で同じルールを適用する |
@@ -61,6 +61,7 @@
 | 所属チームを一覧表示 | `GET /api/teams` | ボードAPI。本人の所属チームと、画面で使う権限を返す |
 | チーム情報を単独で取得 | `GET /api/teams/{teamId}` | ボードAPI。閲覧できる場合に `{ team }` を返す |
 | チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, columns }` でチーム名・役割・[本人の社員ID](#ボードでの担当者名の取得)・起票権限・担当者候補と列ごとのカードを返す |
+| 完了済み一覧を開く | `GET /api/teams/{teamId}/tickets/completed` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/completed/route.ts)。チーム名・役割・本人の社員IDと[現在完了しているチケット](#完了列)を `{ team, tickets }` で返す |
 | チケット詳細を1件取得 | `GET /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。閲覧できる場合は `200` と添付一覧と変更履歴を含む `{ ticket }` を返す |
 | タイトル・説明・期限を編集 | `PATCH /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。保存時は `200`、競合時は `409` と最新の `{ ticket }` を返す |
 | ステータスを変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/status` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/status/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
@@ -68,7 +69,7 @@
 | 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
-ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード画面をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
+ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード・完了済み一覧をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
 
 ### 社員セッションの照合
 
@@ -112,7 +113,7 @@
 | `null` | `null` | 未割当 |
 | 社員の内部ID | `null` | 氏名未取得 |
 
-「自分」の判定には、ボード専用の `team.viewerEmployeeId` を使う。[ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/board/route.ts)がセッション照合済みの `employee.employeeId` を常に返し、[応答チェック](../task-board-api/contracts/tickets.ts)で必須のUUIDとして検査する。氏名や、割り振り権限がないと空になる `team.assigneeOptions` から本人を推測しない。操作権限は引き続きAPI側で確認する。
+ボードと完了済み一覧で「自分」を判定するときは `team.viewerEmployeeId` を使う。[ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/board/route.ts)がセッション照合済みの `employee.employeeId` を常に返し、[応答チェック](../task-board-api/contracts/tickets.ts)で必須のUUIDとして検査する。氏名や、割り振り権限がないと空になる `team.assigneeOptions` から本人を推測しない。操作権限は引き続きAPI側で確認する。
 
 ### 既存実装を切り替える順序
 
@@ -293,7 +294,10 @@
 ### 完了列
 
 - 「完了」列には、最後に「完了」にしてから14日が経過するまでチケットを表示する。
-- 「完了済みをすべて見る」を押すと、ボードの表示期間を過ぎたチケットを含む、そのチームの完了済み一覧を開く。一覧でチケットを選ぶと詳細を確認できる。
+- 通常表示・担当者別表示のどちらでも、チーム全員に「完了済みをすべて見る」を表示する。押すと[完了済み一覧](../frontend/app/teams/%5BteamId%5D/completed/page.tsx)（`/teams/{teamId}/completed`）を開く。ボードで選んだ担当者の絞り込みは引き継がない。
+- [一覧の検索](../task-board-api/tickets/list-completed-tickets.ts)ではボードと同じ本人確認・所属確認・公開条件を適用する。現在「完了」のチケットを、14日以上前の完了分とアーカイブ済みも含めて取得する。最後に完了した日時の新しい順、同時刻ならチケット番号の大きい順に並べる。
+- [一覧画面](../frontend/app/teams/%5BteamId%5D/completed/completed-ticket-list.tsx)に件数、番号、タイトル、担当者、期限、完了日時（日本時間）を表示し、アーカイブ済みには印を付ける。0件は正常な空配列として扱い、通信失敗時は再試行を案内する。
+- チケットを選ぶと[共通の詳細パネル](#チケット詳細画面)が開く。再開すると一覧から外れ、詳細は開いたままにする。再び完了すると最新の完了日時で一覧に戻る。詳細を閉じたときは元の行に、行がなくなった場合は一覧の見出しにフォーカスを戻す。
 
 ## 新規起票・起票申請の入力項目
 
@@ -373,7 +377,7 @@
 
 [変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の編集（`edited`）、ステータス変更（`status_changed`）、担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
 
-- ボードの一覧には履歴を含めない。カードを開いたときの詳細APIで、[チケットと同じ閲覧条件](../task-board-api/tickets/ticket-query-conditions.ts)を満たすものに限り、[公開できる操作](db-design.md#履歴の公開範囲)を `ticket.events` に入れる。該当なしは空配列とする。
+- ボードと完了済み一覧には履歴を含めない。チケットを開いたときの詳細APIで、[チケットと同じ閲覧条件](../task-board-api/tickets/ticket-query-conditions.ts)を満たすものに限り、[公開できる操作](db-design.md#履歴の公開範囲)を `ticket.events` に入れる。該当なしは空配列とする。
 - ステータス変更は `beforeWorkStatus` と `afterWorkStatus` に対応する列名を使い、「未着手 → 作業中」のように表示する。
 - 公開後の編集履歴は、操作した人・日時と変更した項目名を表示する。編集前の本文や申請中の修正内容は返さない。
 - 承認の記録から返すのは承認した人・日時・操作種別だけとする。申請履歴の件数や理由、承認前の値、DBの変更前後のJSON全体は返さない。APIで返す項目を選び、[共通の応答チェック](../task-board-api/contracts/tickets.ts)でも操作ごとに検査する。

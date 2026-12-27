@@ -1,12 +1,10 @@
-import type { BoardColumn, BoardTicket } from "@team-task-board/board-contracts/tickets";
+import { WORK_STATUSES, WORK_STATUS_LABELS, type BoardColumn, type BoardTicket } from "@team-task-board/board-contracts/tickets";
 
-// 表示名と順番はここで決める。カードが0枚でもすべての列を返す。
+// カードが0枚でも定義順にすべての列を返す。
 export function buildBoardColumns(tickets: BoardTicket[]): BoardColumn[] {
-  const columns: BoardColumn[] = [
-    { workStatus: "todo", label: "未着手", tickets: [] },
-    { workStatus: "in_progress", label: "作業中", tickets: [] },
-    { workStatus: "done", label: "完了", tickets: [] },
-  ];
+  const columns: BoardColumn[] = WORK_STATUSES.map((workStatus) => ({
+    workStatus, label: WORK_STATUS_LABELS[workStatus], tickets: [],
+  }));
 
   // 列ごとに再検索せず、一度取得したチケットをSQLの並び順で振り分ける。
   const byStatus = new Map(columns.map((column) => [column.workStatus, column]));

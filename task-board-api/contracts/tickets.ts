@@ -8,6 +8,13 @@ export { checkTicketContent, isTicketEdit, EDIT_FIELDS, type EditField, type Tic
 // DBと通信に使う作業フェーズのコード。列の表示順はボードAPIが決める。
 export const WORK_STATUSES = ["todo", "in_progress", "done"] as const;
 export type WorkStatus = (typeof WORK_STATUSES)[number];
+// ボードの列と、一覧から開いた詳細・履歴で同じ表示名を使う。
+export const WORK_STATUS_LABELS: Record<WorkStatus, string> = {
+  todo: "未着手",
+  in_progress: "作業中",
+  done: "完了",
+};
+
 // チケットの起票権限を表す型。
 export type TicketPermissions = {
   // 直接起票・承認申請・起票不可の3種類。
@@ -137,6 +144,20 @@ export type BoardResponse = {
 // 添付の有無はカードだけで使うため除外する。
 type TicketBase = Omit<BoardTicket, "hasAttachments">;
 
+// 一覧には操作権限や履歴を含めず、選択時に詳細APIから取得する。
+type TicketSummary = Omit<TicketBase, "canChangeStatus">;
+export type CompletedTicket = TicketSummary & {
+  workStatus: "done";
+  ticketNo: number;
+  completedAt: string;
+  archivedAt: string | null;
+};
+
+export type CompletedTicketsResponse = {
+  team: TeamSummary & { viewerEmployeeId: string };
+  tickets: CompletedTicket[];
+};
+
 // 画面を開いた時点の担当者も必須。null は未割当を表す。
 export type AssignmentChange = {
   expectedAssigneeEmployeeId: string | null;
@@ -214,12 +235,16 @@ export function isTicketEventType(value: unknown): value is TicketEvent["eventTy
     value === "status_changed" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
+function isIsoDateTime(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+}
+
 // 余分な項目（差し戻し理由や修正前の値など）を含む応答も拒否する。
 function isTicketEvent(value: unknown): value is TicketEvent {
   if (!value || typeof value !== "object") return false;
-  if (!("occurredAt" in value) || typeof value.occurredAt !== "string") return false;
-  const timestamp = Date.parse(value.occurredAt);
-  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== value.occurredAt ||
+  if (!("occurredAt" in value) || !isIsoDateTime(value.occurredAt) ||
     !("eventType" in value) || !isTicketEventType(value.eventType) ||
     !("actorName" in value) || !isStringOrNull(value.actorName)) return false;
 
@@ -271,19 +296,44 @@ export type TicketDetailResponse = {
   ticket: TicketDetail;
 };
 
-// カードと詳細で共通の項目はすべて必須。未設定の担当者ID・担当者名・期限は null を許可する。
-function isTicketBase(value: unknown): value is TicketBase {
+// カード、完了済み一覧と詳細の共通項目。
+function isTicketSummary(value: unknown): value is TicketSummary {
   if (value === null || typeof value !== "object") return false;
 
   return (
     "id" in value && isUuid(value.id) &&
     "workStatus" in value && isWorkStatus(value.workStatus) &&
-    "canChangeStatus" in value && typeof value.canChangeStatus === "boolean" &&
     "title" in value && typeof value.title === "string" &&
     "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
     "assigneeName" in value && isStringOrNull(value.assigneeName) &&
     "dueDate" in value && isStoredDueDate(value.dueDate)
   );
+}
+
+function isTicketBase(value: unknown): value is TicketBase {
+  return isTicketSummary(value) &&
+    "canChangeStatus" in value && typeof value.canChangeStatus === "boolean";
+}
+
+function isCompletedTicket(value: unknown): value is CompletedTicket {
+  return isTicketSummary(value) && value.workStatus === "done" &&
+    "ticketNo" in value && typeof value.ticketNo === "number" &&
+    Number.isSafeInteger(value.ticketNo) && value.ticketNo > 0 &&
+    "completedAt" in value && isIsoDateTime(value.completedAt) &&
+    "archivedAt" in value && (value.archivedAt === null || isIsoDateTime(value.archivedAt));
+}
+
+export function readCompletedTickets(body: unknown): CompletedTicketsResponse {
+  const team = readTeam(body);
+  if (
+    !("viewerEmployeeId" in team) || !isUuid(team.viewerEmployeeId) ||
+    !body || typeof body !== "object" || !("tickets" in body) ||
+    !Array.isArray(body.tickets) || !body.tickets.every(isCompletedTicket) ||
+    new Set(body.tickets.map((ticket) => ticket.id)).size !== body.tickets.length
+  ) {
+    throw new Error("完了済みチケット一覧の応答形式が正しくありません");
+  }
+  return { team: { ...team, viewerEmployeeId: team.viewerEmployeeId }, tickets: body.tickets };
 }
 
 export function isWorkStatus(value: unknown): value is WorkStatus {

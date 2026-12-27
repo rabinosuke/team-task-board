@@ -5,6 +5,7 @@ import {
   isAssignmentChange,
   isStatusChange,
   readBoard,
+  readCompletedTickets,
   readCreatedTicket,
   readTicketDetail,
   type TicketDetail,
@@ -29,8 +30,27 @@ test("役割・ID・権限の形式が不正な場合は空の一覧として扱
   expect(() => readTeams({ teams: [], permissions: { ...permissions, canCreateTeam: 1 } })).toThrow();
 });
 
-// ボード用のチーム情報。
+// ボードと完了済み一覧用のチーム情報。
 const viewerEmployeeId = randomUUID();
+test("完了済み一覧の0件と不正な応答を区別し、完了日時と重複も検査する", () => {
+  const ticket = {
+    id: randomUUID(), ticketNo: 1, workStatus: "done", title: "完了",
+    completedAt: "2026-10-11T00:00:00.000Z", archivedAt: null,
+    assigneeEmployeeId: null, assigneeName: null, dueDate: null,
+  };
+  const response = { team: { ...team, viewerEmployeeId }, tickets: [ticket] };
+  expect(readCompletedTickets(response)).toEqual(response);
+  expect(readCompletedTickets({ ...response, tickets: [] }).tickets).toEqual([]);
+  expect(() => readCompletedTickets({ ...response, team })).toThrow();
+  expect(() => readCompletedTickets({ ...response, tickets: [ticket, ticket] })).toThrow();
+  for (const invalid of [
+    { ticketNo: 0 }, { workStatus: "todo" }, { completedAt: null }, { completedAt: "2026-02-30T00:00:00.000Z" },
+    { archivedAt: "invalid" }, { assigneeEmployeeId: "invalid" }, { dueDate: "2026-02-30" },
+  ]) {
+    expect(() => readCompletedTickets({ ...response, tickets: [{ ...ticket, ...invalid }] })).toThrow();
+  }
+});
+
 const boardTeam = {
   ...team,
   viewerEmployeeId,

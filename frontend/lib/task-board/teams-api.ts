@@ -1,7 +1,8 @@
 import "server-only";
-import { notFound } from "next/navigation";
 import { readTeams, type TeamListResponse } from "@team-task-board/board-contracts/teams";
-import { readBoard, type BoardResponse } from "@team-task-board/board-contracts/tickets";
+import {
+  readBoard, readCompletedTickets, type BoardResponse, type CompletedTicketsResponse,
+} from "@team-task-board/board-contracts/tickets";
 import { fetchBoardWithSession } from "./fetch-with-session";
 
 const TEAMS_PATH = "/api/teams";
@@ -23,12 +24,26 @@ export async function getTeams(): Promise<TeamListResponse | null> {
   return readResponse(response, readTeams);
 }
 
-// チーム名・役割と列ごとのチケットを1回で取得する。チーム詳細は別に呼ばない。
-export async function getBoard(teamId: string): Promise<BoardResponse | null> {
+// 同じチームの画面では、未所属などの404と一時的な取得失敗を区別する。
+async function getTeamView<T extends BoardResponse | CompletedTicketsResponse>(
+  teamId: string,
+  path: "board" | "tickets/completed",
+  parse: (body: unknown) => T,
+): Promise<T | "not-found" | null> {
   const response = await fetchBoardWithSession(
-    `${TEAMS_PATH}/${encodeURIComponent(teamId)}/board`,
+    `${TEAMS_PATH}/${encodeURIComponent(teamId)}/${path}`,
   );
-  // 他社・未所属・存在しないチームは、同じ「見つかりません」画面を表示する。
-  if (response?.status === 404) notFound();
-  return readResponse(response, readBoard);
+  if (response?.status === 404) return "not-found";
+  const result = await readResponse(response, parse);
+  return result?.team.teamId === teamId.toLowerCase() ? result : null;
+}
+
+// チーム名・役割と列ごとのチケットを1回で取得する。チーム詳細は別に呼ばない。
+export function getBoard(teamId: string) {
+  return getTeamView(teamId, "board", readBoard);
+}
+
+// 期間制限のない完了一覧は、開いたときだけ取得する。
+export function getCompletedTickets(teamId: string) {
+  return getTeamView(teamId, "tickets/completed", readCompletedTickets);
 }

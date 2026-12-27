@@ -1,4 +1,4 @@
-// 添付日時と変更履歴の日時は、端末の設定にかかわらず日本時間でそろえる。
+// 完了日時・添付日時・変更履歴の日時は、端末の設定にかかわらず日本時間でそろえる。
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short",
 });

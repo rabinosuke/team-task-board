@@ -14,6 +14,7 @@ type TicketDetailPanelProps = {
   teamId: string;
   ticketId: string | null;
   viewerEmployeeId: string;
+  source?: "board" | "completed";
   filter: AssigneeFilter;
   statusLabels: Record<string, string>;
   onClose: () => void;
@@ -49,9 +50,9 @@ type DetailState =
   | { status: "not-found" }
   | { status: "error" };
 
-// ボード全体で1つのパネルを持ち、カードの位置が変わっても開いた状態を保つ。
+// 画面全体で1つのパネルを持ち、ステータス変更で行が移動・消失しても詳細を保つ。
 export default function TicketDetailPanel({
-  teamId, ticketId, viewerEmployeeId, filter, statusLabels, onClose,
+  teamId, ticketId, viewerEmployeeId, source = "board", filter, statusLabels, onClose,
 }: TicketDetailPanelProps) {
   const router = useRouter();
   const panelRef = useRef<HTMLDialogElement>(null);
@@ -80,6 +81,8 @@ export default function TicketDetailPanel({
 
         if (result.ok) {
           setDetail({ status: "success", ticket: result.ticket });
+          // 一覧表示後にほかの人が再開していたら、古い行も取り除く。
+          if (source === "completed" && result.ticket.workStatus !== "done") router.refresh();
         } else if (result.status === 401) {
           dialog.close();
           router.replace("/login");
@@ -94,7 +97,7 @@ export default function TicketDetailPanel({
     void loadDetail(ticketId, panel);
     // 閉じた後や再試行前の古い応答は反映しない。
     return () => controller.abort();
-  }, [teamId, ticketId, attempt, router]);
+  }, [teamId, ticketId, attempt, router, source]);
 
   function cancelEdit() {
     setEditing(false);
@@ -142,7 +145,7 @@ export default function TicketDetailPanel({
       const ticket = result.ticket;
       setEditing(false);
       setDetail({ status: "success", ticket });
-      // 選択中の表示方法・絞り込みと詳細パネルを維持して、ボードの件数と行を更新する。
+      // 表示方法・絞り込みと詳細パネルを維持して、開いている一覧の件数と行を更新する。
       router.refresh();
       if (change.type === "edit") {
         if (result.status === 409) {
@@ -266,6 +269,12 @@ export default function TicketDetailPanel({
                 </button>
               )}
             </div>
+
+            {source === "completed" && detail.ticket.workStatus !== "done" && (
+              <p role="status" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900 dark:bg-sky-950 dark:text-sky-100">
+                完了済み一覧から外れました。ボードで確認できます。
+              </p>
+            )}
 
             {/* アーカイブは作業ステータスと別に表示する。 */}
             {detail.ticket.archivedAt !== null && (

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BoardColumn, BoardResponse } from "@team-task-board/board-contracts/tickets";
 import { TeamRoleBadge } from "@/app/team-role";
@@ -141,8 +142,15 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       <header className="mt-6 flex flex-wrap items-center gap-3">
         <h1 className="min-w-0 text-2xl font-bold wrap-anywhere">{team.name}</h1>
         <TeamRoleBadge role={team.role} />
-        {ticketPermissions.mode !== "forbidden" && (
-          <div className="ml-auto">
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <Link
+            href={`/teams/${team.teamId}/completed`}
+            prefetch={false}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
+          >
+            完了済みをすべて見る
+          </Link>
+          {ticketPermissions.mode !== "forbidden" && (
             <TicketForm
               teamId={team.teamId}
               mode={ticketPermissions.mode}
@@ -151,8 +159,8 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
               viewerEmployeeId={viewerEmployeeId}
               filter={filter}
             />
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
       <div className="my-6 flex flex-wrap items-center justify-between gap-3">

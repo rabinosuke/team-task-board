@@ -1,4 +1,4 @@
-import type { BoardTicket, TicketDetail } from "@team-task-board/board-contracts/tickets";
+import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
 import type { DragEventHandler } from "react";
 
 type TicketCardProps = {
@@ -10,9 +10,9 @@ type TicketCardProps = {
   onOpen: (ticketId: string) => void;
 };
 
-// カードと詳細で同じ担当者・期限を表示する。氏名がなくてもIDで判定できる。
+// カード、完了済み一覧と詳細で同じ担当者・期限を表示する。氏名がなくてもIDで判定できる。
 export function TicketInfo({ ticket, viewerEmployeeId }: {
-  ticket: BoardTicket | TicketDetail;
+  ticket: Pick<BoardTicket, "assigneeEmployeeId" | "assigneeName" | "dueDate">;
   viewerEmployeeId: string;
 }) {
   const isMine = ticket.assigneeEmployeeId === viewerEmployeeId;

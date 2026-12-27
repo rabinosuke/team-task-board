@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { RequestError } from "@/app/request-error";
+import TeamViewError from "../team-view-error";
 import { getBoard } from "@/lib/task-board/teams-api";
 import TicketBoard from "./ticket-board";
 
@@ -19,7 +19,7 @@ export default function BoardPage({ params }: BoardPageProps) {
 async function BoardContent({ params }: BoardPageProps) {
   const { teamId } = await params;
   const board = await getBoard(teamId);
-  if (!board) return <RequestError />;
+  if (!board || board === "not-found") return <TeamViewError reason={board} />;
 
   return (
     <main className="mx-auto w-full max-w-6xl px-5 py-8">
