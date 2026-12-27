@@ -1,34 +1,119 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import type { BoardColumn, BoardResponse } from "@team-task-board/board-contracts/tickets";
+import type { BoardColumn, BoardResponse, WorkStatus } from "@team-task-board/board-contracts/tickets";
 import { TeamRoleBadge } from "@/app/team-role";
+import { filterColumns, groupByAssignee, type AssigneeFilter } from "./board-view";
 import TicketCard from "./ticket-card";
 import TicketDetailPanel from "./ticket-detail-panel";
 import TicketForm from "./ticket-form";
 
+const filters = [
+  { value: "all", label: "すべて" },
+  { value: "mine", label: "自分の担当" },
+  { value: "unassigned", label: "未割当" },
+] as const;
+
+const views = [
+  { value: "normal", label: "通常" },
+  { value: "assignee", label: "担当者別" },
+] as const;
+
+const statusColors: Record<WorkStatus, string> = {
+  todo: "bg-slate-400",
+  in_progress: "bg-sky-500",
+  done: "bg-emerald-500",
+};
+
+function Choices<T extends string>({ label, options, value, onChange }: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
+      <span className="text-sm text-slate-600 dark:text-slate-300">{label}</span>
+      <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+            className="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-200 focus-visible:outline-sky-500 aria-pressed:bg-white aria-pressed:text-sky-800 aria-pressed:shadow-sm dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-pressed:bg-slate-700 dark:aria-pressed:text-sky-200"
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ColumnHeading({ column, showUnassigned }: { column: BoardColumn; showUnassigned: boolean }) {
+  const unassigned = showUnassigned
+    ? column.tickets.filter((ticket) => ticket.assigneeEmployeeId === null).length
+    : 0;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <span aria-hidden="true" className={`size-2 rounded-full ${statusColors[column.workStatus]}`} />
+        {column.label}
+      </h2>
+      <span className="text-sm tabular-nums text-slate-600 dark:text-slate-300">
+        {column.tickets.length}件
+      </span>
+      {unassigned > 0 && (
+        <span className="ml-auto text-xs font-medium text-amber-800 dark:text-amber-300">
+          うち未割当 {unassigned}件
+        </span>
+      )}
+    </div>
+  );
+}
+
+// どちらの表示でも同じカードを使い、担当者別では行ごとに3列をそろえる。
+const rowGrid = "grid gap-3 md:grid-cols-[8rem_repeat(3,minmax(0,1fr))]";
+
 export default function TicketBoard({ team, columns }: BoardResponse) {
-  const { ticketPermissions } = team;
+  const { viewerEmployeeId, ticketPermissions } = team;
+  const [filter, setFilter] = useState<AssigneeFilter>("all");
+  const [view, setView] = useState<"normal" | "assignee">("normal");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
+  // Next.jsが前の画面を非表示で残しても、チーム一覧から開き直すときは初期表示にする。
   useLayoutEffect(() => {
-    return () => setSelectedId(null);
+    return () => {
+      setFilter("all");
+      setView("normal");
+      setSelectedId(null);
+    };
   }, []);
+
+  // 先に絞り込めば、表示を切り替えてもカードと件数が一致する。
+  const visible = filterColumns(columns, filter, viewerEmployeeId);
+  const grouped = view === "assignee";
+  const rows = grouped ? groupByAssignee(visible, viewerEmployeeId) : [];
+  const total = visible.reduce((sum, column) => sum + column.tickets.length, 0);
+  const hasTickets = columns.some((column) => column.tickets.length > 0);
 
   function closeDetail() {
     setSelectedId(null);
+    // カードが絞り込みから外れた場合は、選択中の絞り込みにフォーカスを戻す。
     const board = boardRef.current;
     if (!board || !selectedId) return;
     const card = board.querySelector<HTMLButtonElement>(`[data-ticket-id="${selectedId}"]`);
-    card?.focus();
+    const activeFilter = board.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    (card ?? activeFilter)?.focus();
   }
 
   function renderCards(column: BoardColumn) {
     if (column.tickets.length === 0) {
       return (
         <p className="py-3 text-center text-sm text-slate-500 dark:text-slate-400">
-          チケットはありません
+          {grouped ? "—" : "チケットはありません"}
         </p>
       );
     }
@@ -36,7 +121,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       <ul className="space-y-3">
         {column.tickets.map((ticket) => (
           <li key={ticket.id}>
-            <TicketCard ticket={ticket} onOpen={setSelectedId} />
+            <TicketCard ticket={ticket} viewerEmployeeId={viewerEmployeeId} onOpen={setSelectedId} />
           </li>
         ))}
       </ul>
@@ -55,29 +140,69 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
               mode={ticketPermissions.mode}
               canAssign={ticketPermissions.canAssign}
               assigneeOptions={team.assigneeOptions}
+              viewerEmployeeId={viewerEmployeeId}
+              filter={filter}
             />
           </div>
         )}
       </header>
 
-      <div className="mt-6 grid gap-4 md:grid-cols-3">
-        {columns.map((column) => (
-          <section key={column.workStatus} aria-label={column.label}
-            className="min-w-0 space-y-4 rounded-xl bg-slate-100 p-4 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-semibold">{column.label}</h2>
-              <span className="text-sm tabular-nums text-slate-600 dark:text-slate-300">
-                {column.tickets.length}件
-              </span>
-            </div>
-            {renderCards(column)}
-          </section>
-        ))}
+      <div className="my-6 flex flex-wrap items-center justify-between gap-3">
+        <Choices label="絞り込み" options={filters} value={filter} onChange={setFilter} />
+        <Choices label="表示方法" options={views} value={view} onChange={setView} />
       </div>
+
+      <p role="status" className={total ? "sr-only" : "mb-5 text-sm text-slate-600 dark:text-slate-300"}>
+        {total > 0 ? `${total}件のチケットを表示中`
+          : hasTickets ? "絞り込みに一致するチケットはありません。" : "チケットはありません。"}
+      </p>
+
+      {grouped ? (
+        <div className="space-y-3">
+          {/* デスクトップの列見出しと各行で同じグリッド幅を使う。 */}
+          <div className={`${rowGrid} grid-cols-3 border-b border-slate-200 pb-3 dark:border-slate-700`}>
+            <span className="hidden text-sm font-medium md:block">担当者</span>
+            {visible.map((column) => (
+              <ColumnHeading key={column.workStatus} column={column} showUnassigned={false} />
+            ))}
+          </div>
+
+          {rows.map((row) => {
+            const name = row.assigneeEmployeeId === null ? "未割当"
+              : row.assigneeEmployeeId === viewerEmployeeId ? "自分"
+              : row.assigneeName ?? "氏名未取得";
+            return (
+              <section key={row.assigneeEmployeeId ?? "unassigned"} aria-label={name} className={rowGrid}>
+                <h2 className="pt-3 font-semibold wrap-anywhere">{name}</h2>
+                {row.columns.map((column) => (
+                  <section key={column.workStatus} aria-label={column.label}
+                    className="min-w-0 rounded-xl bg-slate-100 p-3 dark:bg-slate-900">
+                    <div className="mb-2 md:hidden">
+                      <ColumnHeading column={column} showUnassigned={false} />
+                    </div>
+                    {renderCards(column)}
+                  </section>
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-3">
+          {visible.map((column) => (
+            <section key={column.workStatus} aria-label={column.label}
+              className="min-w-0 space-y-4 rounded-xl bg-slate-100 p-4 dark:bg-slate-900">
+              <ColumnHeading column={column} showUnassigned />
+              {total > 0 && renderCards(column)}
+            </section>
+          ))}
+        </div>
+      )}
 
       <TicketDetailPanel
         teamId={team.teamId}
         ticketId={selectedId}
+        viewerEmployeeId={viewerEmployeeId}
         statusLabels={Object.fromEntries(columns.map((column) => [column.workStatus, column.label]))}
         onClose={closeDetail}
       />

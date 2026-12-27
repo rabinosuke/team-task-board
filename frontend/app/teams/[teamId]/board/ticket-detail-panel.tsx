@@ -7,6 +7,7 @@ import { TicketInfo } from "./ticket-card";
 type TicketDetailPanelProps = {
   teamId: string;
   ticketId: string | null;
+  viewerEmployeeId: string;
   statusLabels: Record<string, string>;
   onClose: () => void;
 };
@@ -20,7 +21,7 @@ type DetailState =
 
 // ボード全体で1つのパネルを持ち、カードの位置が変わっても開いた状態を保つ。
 export default function TicketDetailPanel({
-  teamId, ticketId, statusLabels, onClose,
+  teamId, ticketId, viewerEmployeeId, statusLabels, onClose,
 }: TicketDetailPanelProps) {
   const router = useRouter();
   const panelRef = useRef<HTMLDialogElement>(null);
@@ -114,7 +115,7 @@ export default function TicketDetailPanel({
 
             {/* 担当者と期限はカードと同じルールで表示する。 */}
             <div className="space-y-2 border-y border-slate-200 py-4 dark:border-slate-700">
-              <TicketInfo ticket={detail.ticket} />
+              <TicketInfo ticket={detail.ticket} viewerEmployeeId={viewerEmployeeId} />
             </div>
 
             <section>

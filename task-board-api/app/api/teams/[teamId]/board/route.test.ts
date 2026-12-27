@@ -134,7 +134,7 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
   expect(response.status).toBe(200);
   expect(listTicketsForBoard).toHaveBeenCalledTimes(1);
   expect(await response.json()).toEqual({
-    team: { ...team, ticketPermissions, assigneeOptions: [] },
+    team: { ...team, viewerEmployeeId: viewer.employeeId, ticketPermissions, assigneeOptions: [] },
     columns: [
       { workStatus: "todo", label: "未着手", tickets: [] },
       { workStatus: "in_progress", label: "作業中", tickets: [ticket] },
@@ -143,11 +143,11 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
   });
 });
 
-test("所属中でカードが0件なら200と空の3列を返す", async () => {
+test("カードも担当者候補も0件でも、本人の社員IDと空の3列を返す", async () => {
   const response = await openBoard();
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
-    team: { ...team, ticketPermissions, assigneeOptions: [] },
+    team: { ...team, viewerEmployeeId: viewer.employeeId, ticketPermissions, assigneeOptions: [] },
     columns: [
       { workStatus: "todo", label: "未着手", tickets: [] },
       { workStatus: "in_progress", label: "作業中", tickets: [] },
@@ -218,6 +218,11 @@ test.each(["request", "forbidden"] as const)(
     const response = await openBoard();
 
     expect(response.status).toBe(200);
-    expect((await response.json()).team.ticketPermissions).toEqual(permissions);
+    expect((await response.json()).team).toEqual({
+      ...team,
+      viewerEmployeeId: viewer.employeeId,
+      ticketPermissions: permissions,
+      assigneeOptions: [],
+    });
   },
 );

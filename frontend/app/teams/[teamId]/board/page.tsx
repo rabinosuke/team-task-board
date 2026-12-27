@@ -24,8 +24,9 @@ async function BoardContent({ params }: BoardPageProps) {
   return (
     <main className="mx-auto w-full max-w-6xl px-5 py-8">
       <Link href="/" className="text-sm underline underline-offset-4">チーム一覧に戻る</Link>
+      {/* 同じチームの再取得では選択を保ち、チームや本人が変わったら初期化する。 */}
       <TicketBoard
-        key={board.team.teamId}
+        key={`${board.team.teamId}-${board.team.viewerEmployeeId}`}
         team={board.team}
         columns={board.columns}
       />

@@ -28,8 +28,10 @@ test("役割・ID・権限の形式が不正な場合は空の一覧として扱
 });
 
 // ボード用のチーム情報。
+const viewerEmployeeId = randomUUID();
 const boardTeam = {
   ...team,
+  viewerEmployeeId,
   ticketPermissions: {
     mode: "direct",
     canAssign: false,
@@ -38,12 +40,29 @@ const boardTeam = {
   assigneeOptions: [],
 } as const;
 
+test("本人の社員IDがない応答やUUIDでない応答を拒否する", () => {
+  const columns = buildBoardColumns([]);
+  const withoutViewer = {
+    ...team,
+    ticketPermissions: boardTeam.ticketPermissions,
+    assigneeOptions: [],
+  };
+
+  expect(() => readBoard({ team: withoutViewer, columns })).toThrow("社員ID");
+  for (const invalidId of [null, "invalid", 123]) {
+    expect(() => readBoard({
+      team: { ...boardTeam, viewerEmployeeId: invalidId },
+      columns,
+    })).toThrow("社員ID");
+  }
+});
+
 // 起票権限の項目が抜けた応答は受け付けない。
 test("ボードの応答に起票権限がなければエラーになる", () => {
   const columns = buildBoardColumns([]);
 
   expect(() => readBoard({
-    team: { ...team, assigneeOptions: [] },
+    team: { ...team, viewerEmployeeId, assigneeOptions: [] },
     columns,
   })).toThrow("起票権限");
 });
@@ -51,6 +70,7 @@ test("ボードの応答に起票権限がなければエラーになる", () =>
 // 割り振り権限がある人の応答を使って、候補そのものの形式を確認する。
 const assignableTeam = {
   ...team,
+  viewerEmployeeId,
   ticketPermissions: { mode: "direct", canAssign: true },
 } as const;
 const candidate = { employeeId: randomUUID(), fullName: "テスト社員" };
@@ -61,6 +81,7 @@ test("直接起票と割り振りができる場合は担当者候補を受け�
     columns: buildBoardColumns([]),
   });
 
+  expect(board.team.viewerEmployeeId).toBe(viewerEmployeeId);
   expect(board.team.assigneeOptions).toEqual([candidate]);
 });
 

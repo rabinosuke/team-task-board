@@ -57,6 +57,9 @@ export type BoardColumn = {
 
 // ボードで使用するチーム情報。
 export type BoardTeam = TeamSummary & {
+  // 現在ログインしている社員の内部ID。
+  viewerEmployeeId: string;
+
   // ログイン中の社員の起票権限。
   ticketPermissions: TicketPermissions;
 
@@ -64,9 +67,16 @@ export type BoardTeam = TeamSummary & {
   assigneeOptions: AssigneeOption[];
 };
 
-// チーム情報に含まれる起票権限と担当者候補を確認する。
+// ログイン中の社員ID・起票権限・担当者候補を確認する。
 function isBoardTeam(team: TeamSummary): team is BoardTeam {
 
+  // ログイン中の社員IDが存在し、UUID形式か確認する。
+  if (
+    !("viewerEmployeeId" in team) ||
+    !isUuid(team.viewerEmployeeId)
+  ) {
+    return false;
+  }
   // 起票権限の項目が存在するか確認する。
   if (!("ticketPermissions" in team)) return false;
 
@@ -252,9 +262,11 @@ export function readBoard(body: unknown): BoardResponse {
   // チームID・チーム名・役割を確認する。
   const team = readTeam(body);
 
-  // 起票権限と担当者候補のデータ形式を確認する。
+  // ログイン中の社員ID・起票権限・担当者候補の形式を確認する。
   if (!isBoardTeam(team)) {
-    throw new Error("起票権限または担当者候補の応答形式が正しくありません");
+    throw new Error(
+      "ログイン中の社員ID・起票権限・担当者候補の応答形式が正しくありません",
+    );
   }
 
   // ボードの列とチケットのデータ形式を確認する。

@@ -4,6 +4,7 @@
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { sendCreateTicketRequest } from "./ticket-api";
+import { matchesAssignee, type AssigneeFilter } from "./board-view";
 
 import {
   ATTACHMENT_ACCEPT,
@@ -30,6 +31,10 @@ type TicketFormProps = {
 
   // 同じチームの担当者候補。
   assigneeOptions: AssigneeOption[];
+
+  // 起票したカードが現在の絞り込みに含まれるかを判定する。
+  viewerEmployeeId: string;
+  filter: AssigneeFilter;
 };
 
 // チケットの新規起票に使用する画面部品。
@@ -38,6 +43,8 @@ export default function TicketForm({
   mode,
   canAssign,
   assigneeOptions,
+  viewerEmployeeId,
+  filter,
 }: TicketFormProps) {
   // 別チームのフォームが非表示で残っていても、ラベルと入力欄のIDを重複させない。
   const formId = useId();
@@ -51,7 +58,9 @@ export default function TicketForm({
   // エラーメッセージを管理する。
   const [errorMessage, setErrorMessage] = useState("");
   // 成功メッセージはパネルを閉じた後もボード上に表示する。
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<
+    { pending: true } | { pending: false; assigneeEmployeeId: string | null } | null
+  >(null);
   const isRequest = mode === "request";
 
   return (
@@ -60,15 +69,22 @@ export default function TicketForm({
       <button
         type="button"
         onClick={() => {
-          setNotice("");
+          setNotice(null);
           setErrorMessage("");
           panelRef.current?.showModal();
         }}
-        className="rounded border px-4 py-2"
+        className="cursor-pointer rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
       >
         {isRequest ? "＋ 新規起票（承認が必要）" : "＋ 新規起票"}
       </button>
-      <p role="status" className="mt-1 text-sm empty:hidden">{notice}</p>
+      <p role="status" className="mt-1 max-w-xs text-sm empty:hidden">
+        {notice?.pending && "起票を申請しました。承認待ちです。"}
+        {notice && !notice.pending && (
+          matchesAssignee(notice.assigneeEmployeeId, filter, viewerEmployeeId)
+            ? "起票しました。"
+            : "起票しました。現在の絞り込みの対象外です。「すべて」で確認できます。"
+        )}
+      </p>
 
       {/* 右側に開くパネル。refでこのdialogとpanelRefを紐付ける。 */}
       <dialog
@@ -180,10 +196,11 @@ export default function TicketForm({
               // 起票パネルを閉じる。
               panelRef.current?.close();
 
-              // 承認待ちの申請はまだカードにならないため、保存結果を明示する。
+              // 起票後も絞り込みは変えず、表示されないときはその理由を案内する。
+              const assignee = formData.get("assigneeEmployeeId");
               setNotice(response.ticket.approvalStatus === "pending"
-                ? "起票を申請しました。承認待ちです。"
-                : "起票しました。");
+                ? { pending: true }
+                : { pending: false, assigneeEmployeeId: typeof assignee === "string" && assignee ? assignee : null });
 
               // ボードの表示を更新する。
               router.refresh();

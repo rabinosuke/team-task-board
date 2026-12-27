@@ -46,13 +46,20 @@ export function GET(
         team.teamId,
       );
 
-      // チーム情報に起票権限と担当者候補を含めて返す。
+      // チーム情報とボードの表示に必要な情報を返す。
       return {
         team: {
+          // チームID・チーム名・役割を展開する。
           ...team,
+
+          // ログイン中の社員の内部ID。
+          // フロントで自分の担当チケットを判定するために使用する。
+          viewerEmployeeId: employee.employeeId,
+
+          // ログイン中の社員の起票権限。
           ticketPermissions,
 
-          // ③ 担当者候補をフロントに返す。
+          // 新規起票で選択できる担当者候補。
           assigneeOptions,
         },
 
