@@ -1,6 +1,10 @@
 import type { BoardTicket, TicketDetail } from "@team-task-board/board-contracts/tickets";
+import type { DragEventHandler } from "react";
 
 type TicketCardProps = {
+  draggable: boolean;
+  onDragStart: DragEventHandler;
+  onDragEnd: DragEventHandler;
   ticket: BoardTicket;
   viewerEmployeeId: string;
   onOpen: (ticketId: string) => void;
@@ -37,17 +41,29 @@ export function TicketInfo({ ticket, viewerEmployeeId }: {
   );
 }
 
-export default function TicketCard({ ticket, viewerEmployeeId, onOpen }: TicketCardProps) {
+export default function TicketCard({ ticket, viewerEmployeeId, onOpen, draggable, onDragStart, onDragEnd }: TicketCardProps) {
   return (
-    <article className="relative rounded-lg border border-slate-200 bg-white p-4 shadow-sm wrap-anywhere transition-colors hover:border-sky-400 focus-within:ring-2 focus-within:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-400">
+    <article
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className="relative rounded-lg border border-slate-200 bg-white p-4 shadow-sm wrap-anywhere transition-colors hover:border-sky-400 focus-within:ring-2 focus-within:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-400">
       <div className="flex items-start justify-between gap-2">
-        <h3 className="min-w-0 font-medium">
+        {draggable && (
+          <svg aria-hidden="true" viewBox="0 0 12 20" width="12" height="20"
+            className="mt-0.5 shrink-0 fill-current text-slate-400">
+            <circle cx="3" cy="4" r="1.5" /><circle cx="9" cy="4" r="1.5" />
+            <circle cx="3" cy="10" r="1.5" /><circle cx="9" cy="10" r="1.5" />
+            <circle cx="3" cy="16" r="1.5" /><circle cx="9" cy="16" r="1.5" />
+          </svg>
+        )}
+        <h3 className="min-w-0 flex-1 font-medium">
           <button
             type="button"
             aria-haspopup="dialog"
             data-ticket-id={ticket.id}
             onClick={() => onOpen(ticket.id)}
-            className="cursor-pointer text-left outline-none after:absolute after:inset-0"
+            className={`text-left outline-none after:absolute after:inset-0 ${draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
           >
             {ticket.title}
           </button>

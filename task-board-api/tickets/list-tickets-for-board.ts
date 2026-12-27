@@ -41,6 +41,7 @@ export async function listTicketsForBoard(
     // SELECT：取得するカラムを指定する。
     .select({
       ...ticketFields,
+      canChangeStatus: conditions.canChangeStatus,
 
       // 削除されていない添付資料が1件でもあればtrue。
       hasAttachments: sql<boolean>`EXISTS (

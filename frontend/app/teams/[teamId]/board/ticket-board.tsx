@@ -1,9 +1,11 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import type { BoardColumn, BoardResponse, WorkStatus } from "@team-task-board/board-contracts/tickets";
+import type { BoardColumn, BoardResponse } from "@team-task-board/board-contracts/tickets";
 import { TeamRoleBadge } from "@/app/team-role";
 import { filterColumns, groupByAssignee, type AssigneeFilter } from "./board-view";
+import { statusColors } from "./ticket-status";
+import { useTicketDrag } from "./use-ticket-drag";
 import TicketCard from "./ticket-card";
 import TicketDetailPanel from "./ticket-detail-panel";
 import TicketForm from "./ticket-form";
@@ -19,11 +21,7 @@ const views = [
   { value: "assignee", label: "担当者別" },
 ] as const;
 
-const statusColors: Record<WorkStatus, string> = {
-  todo: "bg-slate-400",
-  in_progress: "bg-sky-500",
-  done: "bg-emerald-500",
-};
+const dropStyle = "transition-colors data-[drop=allowed]:ring-2 data-[drop=allowed]:ring-sky-300 data-[drop=active]:ring-2 data-[drop=active]:ring-sky-600 data-[drop=active]:bg-sky-100 dark:data-[drop=active]:bg-sky-950";
 
 function Choices<T extends string>({ label, options, value, onChange }: {
   label: string;
@@ -82,6 +80,8 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
   const [view, setView] = useState<"normal" | "assignee">("normal");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const statusLabels = Object.fromEntries(columns.map((column) => [column.workStatus, column.label]));
+  const drag = useTicketDrag(team.teamId, statusLabels);
 
   // Next.jsが前の画面を非表示で残しても、チーム一覧から開き直すときは初期表示にする。
   useLayoutEffect(() => {
@@ -121,7 +121,15 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       <ul className="space-y-3">
         {column.tickets.map((ticket) => (
           <li key={ticket.id}>
-            <TicketCard ticket={ticket} viewerEmployeeId={viewerEmployeeId} onOpen={setSelectedId} />
+            <TicketCard
+              ticket={ticket}
+              viewerEmployeeId={viewerEmployeeId}
+              onOpen={(id) => {
+                drag.dismiss();
+                setSelectedId(id);
+              }}
+              {...drag.cardProps(ticket)}
+            />
           </li>
         ))}
       </ul>
@@ -176,7 +184,8 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
                 <h2 className="pt-3 font-semibold wrap-anywhere">{name}</h2>
                 {row.columns.map((column) => (
                   <section key={column.workStatus} aria-label={column.label}
-                    className="min-w-0 rounded-xl bg-slate-100 p-3 dark:bg-slate-900">
+                    {...drag.dropProps(column.workStatus, row.assigneeEmployeeId)}
+                    className={`min-w-0 rounded-xl bg-slate-100 p-3 dark:bg-slate-900 ${dropStyle}`}>
                     <div className="mb-2 md:hidden">
                       <ColumnHeading column={column} showUnassigned={false} />
                     </div>
@@ -191,11 +200,23 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
         <div className="grid gap-4 md:grid-cols-3">
           {visible.map((column) => (
             <section key={column.workStatus} aria-label={column.label}
-              className="min-w-0 space-y-4 rounded-xl bg-slate-100 p-4 dark:bg-slate-900">
+              {...drag.dropProps(column.workStatus)}
+              className={`min-w-0 space-y-4 rounded-xl bg-slate-100 p-4 dark:bg-slate-900 ${dropStyle}`}>
               <ColumnHeading column={column} showUnassigned />
               {total > 0 && renderCards(column)}
             </section>
           ))}
+        </div>
+      )}
+
+      {(drag.busy || drag.notice) && (
+        <div className="fixed inset-x-4 bottom-6 z-10 mx-auto flex w-fit max-w-[90vw] items-center gap-4 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-lg dark:bg-slate-700">
+          <p role={drag.notice?.error ? "alert" : "status"}>
+            {drag.notice?.text ?? "ステータスを保存中…"}
+          </p>
+          {drag.notice && (
+            <button type="button" onClick={drag.dismiss} className="shrink-0 underline">閉じる</button>
+          )}
         </div>
       )}
 
@@ -204,7 +225,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
         ticketId={selectedId}
         filter={filter}
         viewerEmployeeId={viewerEmployeeId}
-        statusLabels={Object.fromEntries(columns.map((column) => [column.workStatus, column.label]))}
+        statusLabels={statusLabels}
         onClose={closeDetail}
       />
     </div>

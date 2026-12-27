@@ -29,6 +29,7 @@ export async function getTicketDetail(
     .select({
       ticket: {
         ...ticketFields,
+        canChangeStatus: conditions.canChangeStatus,
         ticketNo: tickets.ticketNo,
         description: tickets.description,
         archivedAt: tickets.archivedAt,

@@ -63,6 +63,7 @@
 | チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, columns }` でチーム名・役割・[本人の社員ID](#ボードでの担当者名の取得)・起票権限・担当者候補と列ごとのカードを返す |
 | チケット詳細を1件取得 | `GET /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。閲覧できる場合は `200` と添付一覧と変更履歴を含む `{ ticket }` を返す |
 | タイトル・説明・期限を編集 | `PATCH /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。保存時は `200`、競合時は `409` と最新の `{ ticket }` を返す |
+| ステータスを変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/status` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/status/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
 | 担当者を変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/assignee` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/assignee/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
 | 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
@@ -352,6 +353,9 @@
 
 - ボードでカードを移動できる人は、チケット詳細の「ステータス」欄でも「未着手」「作業中」「完了」から変更先を選べる。
 - 変更したステータスを詳細とボードの表示に反映する。
+- [現在の担当者・リーダー・個別に許可されたメンバー](requirements.md#ステータスの変更)が変更できる。ボードと詳細の `canChangeStatus` は同じ[権限判定](../task-board-api/tickets/ticket-query-conditions.ts)で取得する。未割当の場合、リーダーか個別権限のあるメンバーが移動できる。現在はアーカイブ中の変更を無効にしている。
+- [詳細パネル](../frontend/app/teams/%5BteamId%5D/board/ticket-status.tsx)で別のステータスを選択、または[カードをドラッグ](../frontend/app/teams/%5BteamId%5D/board/use-ticket-drag.ts)して移動先にドロップすると、表示時の `expectedWorkStatus` と `expectedAssigneeEmployeeId`、移動先の `workStatus` を送る。担当者別では同じ行の別の列だけを強調する。
+- 保存時に所属・権限と現在の列・担当者を確認する。競合時は上書きせず最新の状態を表示する。成功時は[表示と絞り込みを維持](#更新後のボードへの反映)し、ボードを再取得する。通信障害時は再送も移動の確定も行わない。
 
 ### 添付資料
 
@@ -367,9 +371,10 @@
 
 #### 履歴の取得と応答
 
-[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の編集（`edited`）と担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
+[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の編集（`edited`）、ステータス変更（`status_changed`）、担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
 
 - ボードの一覧には履歴を含めない。カードを開いたときの詳細APIで、[チケットと同じ閲覧条件](../task-board-api/tickets/ticket-query-conditions.ts)を満たすものに限り、[公開できる操作](db-design.md#履歴の公開範囲)を `ticket.events` に入れる。該当なしは空配列とする。
+- ステータス変更は `beforeWorkStatus` と `afterWorkStatus` に対応する列名を使い、「未着手 → 作業中」のように表示する。
 - 公開後の編集履歴は、操作した人・日時と変更した項目名を表示する。編集前の本文や申請中の修正内容は返さない。
 - 承認の記録から返すのは承認した人・日時・操作種別だけとする。申請履歴の件数や理由、承認前の値、DBの変更前後のJSON全体は返さない。APIで返す項目を選び、[共通の応答チェック](../task-board-api/contracts/tickets.ts)でも操作ごとに検査する。
 - 申請一覧・申請詳細（実装予定）では、ボードAPIが会社・チーム・現在の所属を確認し、申請者本人または現在の承認権限者が閲覧できる申請だけを返す。URLで直接開く場合や申請中の添付を取得する場合にも再確認する。未認証は401、認証後に閲覧対象外の申請を指定した場合は該当なしと同じ404とする。再取得で閲覧できなくなった場合は前の表示を消す。

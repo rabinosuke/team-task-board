@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterColumns, groupByAssignee } from "../app/teams/[teamId]/board/board-view.ts";
+import { canDropTicket, filterColumns, groupByAssignee } from "../app/teams/[teamId]/board/board-view.ts";
 
 // 画面での振り分けに使う項目だけを用意する。
 const viewer = "me";
@@ -53,6 +53,28 @@ test("どの絞り込みでも表示切り替えでカードの重複・欠落�
     }
   }
   assert.deepEqual(columns, before);
+});
+
+test("通常は別の列、担当者別は同じ担当行の別の列だけに移動できる", () => {
+  const card = { ...ticket(1, viewer), workStatus: "todo", canChangeStatus: true };
+  for (const target of ["in_progress", "done"]) {
+    assert.equal(canDropTicket(card, target), true);
+    assert.equal(canDropTicket(card, target, viewer), true);
+    assert.equal(canDropTicket(card, target, "other"), false);
+    assert.equal(canDropTicket(card, target, null), false);
+    assert.equal(canDropTicket({ ...card, canChangeStatus: false }, target), false);
+  }
+  assert.equal(canDropTicket(card, "todo"), false);
+  assert.equal(canDropTicket(card, "todo", viewer), false);
+});
+
+test("未割当行と通常表示を区別し、担当者名が同じでも他人の行には移せない", () => {
+  const card = { ...ticket(1, null), workStatus: "done", canChangeStatus: true };
+  assert.equal(canDropTicket(card, "todo", null), true);
+  assert.equal(canDropTicket(card, "todo", viewer), false);
+  assert.equal(canDropTicket(card, "todo"), true);
+  const named = { ...card, assigneeEmployeeId: "a", assigneeName: "田中" };
+  assert.equal(canDropTicket(named, "todo", "b"), false);
 });
 
 test("該当するカードが0件なら空の3列を保ち、担当者の行を作らない", () => {

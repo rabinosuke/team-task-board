@@ -111,7 +111,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
-  test("ボードAPIで更新できるチケットの列は担当者・タイトル・説明・期限・更新日時だけ", async () => {
+  test("ボードAPIで更新できるチケットの列は担当者・タイトル・説明・期限・作業フェーズ・完了日時・更新日時だけ", async () => {
     const result = await getDb().$client.query(`
       SELECT attname
       FROM pg_attribute
@@ -121,7 +121,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       ORDER BY attname
     `);
     expect(result.rows.map((row) => row.attname)).toEqual([
-      "assignee_employee_id", "description", "due_on", "title", "updated_at",
+      "assignee_employee_id", "completed_at", "description", "due_on",
+      "title", "updated_at", "work_status",
     ]);
   });
 

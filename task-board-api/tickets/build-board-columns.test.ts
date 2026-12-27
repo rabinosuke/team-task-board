@@ -11,6 +11,7 @@ function card(workStatus: WorkStatus): BoardTicket {
     assigneeEmployeeId: null,
     assigneeName: null,
     dueDate: null,
+    canChangeStatus: false,
     hasAttachments: false,
   };
 }

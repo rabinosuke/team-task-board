@@ -1,7 +1,8 @@
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { getDb } from "@team-task-board/db-client";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { teamMemberships, teams } from "../db/schema/teams";
+import { hasMemberGrant } from "./has-member-grant";
 import { activeMembershipCondition } from "./active-membership";
 // ボードAPIと画面で同じ起票権限の型を使う。
 import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
@@ -17,16 +18,6 @@ async function getMemberRules(
   db: Reader,
 ) {
 
-  // 指定された個別権限を持っているか確認する。
-  function hasGrant(code: string) {
-    return sql<boolean>`exists (
-      select 1 from team_member_permissions p
-      where p.team_id = ${teams.id}
-        and p.employee_id = ${teamMemberships.employeeId}
-        and p.permission_code = ${code}
-    )`;
-  }
-
   // チームの所属情報と操作権限を取得する。
   const [member] = await db
     .select({
@@ -37,16 +28,16 @@ async function getMemberRules(
       creationMode: teams.creationMode,
 
       // 直接起票の個別権限。
-      direct: hasGrant("create_direct"),
+      direct: hasMemberGrant(employee, teamId, "create_direct"),
 
       // 担当者を割り振る個別権限。
-      assign: hasGrant("assign"),
+      assign: hasMemberGrant(employee, teamId, "assign"),
       editScope: teams.editScope,
-      edit: hasGrant("edit"),
+      edit: hasMemberGrant(employee, teamId, "edit"),
       selfAssignEnabled: teams.selfAssignEnabled,
       reassignScope: teams.reassignScope,
-      reassign: hasGrant("reassign"),
-      unassign: hasGrant("unassign"),
+      reassign: hasMemberGrant(employee, teamId, "reassign"),
+      unassign: hasMemberGrant(employee, teamId, "unassign"),
     })
 
     // チーム所属テーブルを検索する。

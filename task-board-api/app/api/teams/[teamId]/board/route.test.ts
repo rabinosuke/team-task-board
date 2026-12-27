@@ -117,6 +117,7 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
     assigneeEmployeeId: viewer.employeeId,
     assigneeName: "テスト担当者",
     dueDate: null,
+    canChangeStatus: true,
     hasAttachments: false,
   } as const;
   vi.mocked(listTicketsForBoard).mockResolvedValue([ticket]);

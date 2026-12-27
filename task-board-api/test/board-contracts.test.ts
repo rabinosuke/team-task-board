@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
 import {
   isAssignmentChange,
+  isStatusChange,
   readBoard,
   readCreatedTicket,
   readTicketDetail,
@@ -159,6 +160,7 @@ test("担当者が未割当でも受け取れる。列違いや不正なカー�
     assigneeEmployeeId: null,
     assigneeName: null,
     dueDate: null,
+    canChangeStatus: false,
     hasAttachments: false,
   } as const;
 
@@ -182,6 +184,8 @@ test("担当者が未割当でも受け取れる。列違いや不正なカー�
     { dueDate: 10 },
     // 文字列の "false" は真偽値ではないため拒否する。
     { hasAttachments: "false" },
+    { canChangeStatus: "true" },
+    { canChangeStatus: undefined },
   ]) {
 
     const invalid = {
@@ -227,6 +231,7 @@ const detail: TicketDetail = {
   dueDate: null,
   archivedAt: null,
   attachments: [],
+  canChangeStatus: false,
   canEdit: false,
   assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [],
@@ -316,6 +321,37 @@ test("編集権限と履歴の変更項目だけを受け取り、旧本文や�
   for (const diff of [
     { fields: [] }, { fields: ["title", "title"] }, { fields: ["reason"] }, { fields: null },
     { eventType: "resubmitted" }, { beforeValues: { description: "非公開" } },
+  ]) expect(() => read({ events: [{ ...event, ...diff }] })).toThrow();
+});
+
+test("ステータス変更は現在の列・担当・別の移動先が必須。余分な更新項目は拒否する", () => {
+  const move = { expectedWorkStatus: "todo", expectedAssigneeEmployeeId: null, workStatus: "done" };
+  expect(isStatusChange(move)).toBe(true);
+  expect(isStatusChange({ ...move, expectedAssigneeEmployeeId: randomUUID() })).toBe(true);
+  for (const change of [
+    { expectedAssigneeEmployeeId: "invalid" }, { expectedWorkStatus: "done" },
+    { workStatus: "unknown" }, { workStatus: null }, { expectedWorkStatus: undefined },
+    { completedAt: "2026-12-31" }, { assigneeEmployeeId: randomUUID() },
+  ]) expect(isStatusChange({ ...move, ...change })).toBe(false);
+  expect(isStatusChange({ expectedWorkStatus: "todo", workStatus: "done" })).toBe(false);
+});
+
+test("詳細はステータス変更の可否と正しい変更前後だけを受け取る", () => {
+  const event = {
+    eventType: "status_changed", actorName: "担当者", occurredAt: "2026-12-27T04:00:00.000Z",
+    beforeWorkStatus: "todo", afterWorkStatus: "in_progress",
+  };
+  const read = (change: object) => readTicketDetail({
+    ticket: { ...detail, canChangeStatus: true, events: [event], ...change },
+  });
+  expect(read({}).events).toEqual([event]);
+  for (const canChangeStatus of [undefined, "false", 0, null]) {
+    expect(() => read({ canChangeStatus })).toThrow();
+  }
+  expect(() => read({ archivedAt: event.occurredAt })).toThrow();
+  for (const diff of [
+    { afterWorkStatus: "todo" }, { beforeWorkStatus: null }, { afterWorkStatus: "other" },
+    { reason: "非公開" }, { beforeValues: { title: "非公開" } },
   ]) expect(() => read({ events: [{ ...event, ...diff }] })).toThrow();
 });
 

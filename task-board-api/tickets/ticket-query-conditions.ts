@@ -1,9 +1,10 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketAttachments } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
+import { hasMemberGrant } from "../teams/has-member-grant";
 import { activeMembershipCondition } from "../teams/active-membership";
 
 // チケットの一覧と詳細で、同じ項目名を使う。
@@ -31,6 +32,13 @@ export function ticketQueryConditions(employee: EmployeeIdentity, teamId: string
       eq(teamMemberships.teamId, tickets.teamId),
       activeMembershipCondition(employee),
     ),
+
+    // ボード、詳細、保存処理で同じ条件を使う。未割当の場合も必ず真偽値を返す。
+    canChangeStatus: sql<boolean>`${tickets.archivedAt} is null and (
+      ${teamMemberships.role} = 'leader'
+      or ${tickets.assigneeEmployeeId} is not distinct from ${employee.employeeId}
+      or ${hasMemberGrant(employee, teamId, "change_status")}
+    )`,
 
     // 未割当のチケットも残すため、担当者の会社と社員IDはLEFT JOINの条件にする。
     assignee: and(

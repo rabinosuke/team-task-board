@@ -33,6 +33,7 @@ export const teamMemberPermissions = pgTable(
 
     // 個別に許可された操作。
     // create_direct：直接起票
+    // change_status：ステータス変更
     // edit：タイトル・説明・期限の編集
     // assign：割り振り、reassign：引き継ぎ、unassign：未割当に戻す
     permissionCode: text("permission_code").notNull(),
@@ -83,6 +84,7 @@ export const ticketEvents = pgTable(
     // 操作の種類。
     // created：直接起票
     // requested：起票申請
+    // status_changed：ステータス変更
     // edited：公開後のタイトル・説明・期限の編集
     // claimed / assigned / reassigned / unassigned：担当者の変更
     eventType: text("event_type").notNull(),

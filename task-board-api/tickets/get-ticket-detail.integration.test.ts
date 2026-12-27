@@ -47,6 +47,7 @@ dbTest("選んだ1件の説明・期限・担当者名を返し、未割当で�
     dueDate: "2026-12-31",
     archivedAt: null,
     attachments: [],
+    canChangeStatus: false,
     canEdit: false,
     assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
     events: [],

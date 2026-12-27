@@ -6,6 +6,7 @@ const fieldLabels = {
 } satisfies Record<EditField, string>;
 
 const actions = {
+  status_changed: "ステータスを変更しました",
   edited: "チケットを編集しました",
   created: "チケットを起票しました",
   approved: "起票申請を承認しました",
@@ -16,7 +17,10 @@ const actions = {
 } satisfies Record<TicketEvent["eventType"], string>;
 
 // 通常の詳細APIが返した変更履歴だけを、操作日時の古い順に表示する。
-export default function TicketHistory({ events }: { events: TicketEvent[] }) {
+export default function TicketHistory({ events, statusLabels }: {
+  events: TicketEvent[];
+  statusLabels: Record<string, string>;
+}) {
   return (
     <section aria-label="変更履歴" className="border-t border-slate-200 pt-5 dark:border-slate-700">
       <h3 className="flex items-center gap-2 font-semibold">
@@ -49,6 +53,11 @@ export default function TicketHistory({ events }: { events: TicketEvent[] }) {
                   <span className="font-semibold">{event.actorName ?? "氏名未取得"}</span>
                   が{actions[event.eventType]}
                 </p>
+                {event.eventType === "status_changed" && (
+                  <p className="my-1 text-sm text-slate-700 dark:text-slate-200">
+                    {statusLabels[event.beforeWorkStatus]} → {statusLabels[event.afterWorkStatus]}
+                  </p>
+                )}
                 {event.eventType === "edited" && (
                   <p className="my-1 text-sm text-slate-700 dark:text-slate-200">
                     変更項目　{event.fields.map((field) => fieldLabels[field]).join("・")}

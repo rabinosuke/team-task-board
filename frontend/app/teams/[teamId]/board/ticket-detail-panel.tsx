@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { TicketContent, TicketDetail } from "@team-task-board/board-contracts/tickets";
+import type { TicketContent, TicketDetail, WorkStatus } from "@team-task-board/board-contracts/tickets";
 import { matchesAssignee, type AssigneeFilter } from "./board-view";
 import TicketAssignmentControls from "./ticket-assignment";
 import TicketEditForm from "./ticket-edit-form";
-import { fetchTicketDetail, sendAssignmentChange, sendTicketEdit } from "./ticket-api";
+import TicketStatus from "./ticket-status";
+import { fetchTicketDetail, sendAssignmentChange, sendStatusChange, sendTicketEdit } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
 import TicketHistory from "./ticket-history";
@@ -20,7 +21,26 @@ type TicketDetailPanelProps = {
 
 type Change =
   | { type: "edit"; changes: TicketContent }
+  | { type: "status"; next: WorkStatus }
   | { type: "assignment"; next: string | null };
+
+function submitChange(teamId: string, ticket: TicketDetail, change: Change) {
+  const { id, title, description, dueDate, assigneeEmployeeId } = ticket;
+  switch (change.type) {
+    case "status":
+      return sendStatusChange(teamId, ticket, change.next);
+    case "edit":
+      return sendTicketEdit(teamId, id, {
+        expected: { title, description, dueDate },
+        changes: change.changes,
+      });
+    case "assignment":
+      return sendAssignmentChange(teamId, id, {
+        expectedAssigneeEmployeeId: assigneeEmployeeId,
+        assigneeEmployeeId: change.next,
+      });
+  }
+}
 
 // 詳細パネルの状態。取得成功時だけ詳細データを持つ。
 type DetailState =
@@ -86,16 +106,7 @@ export default function TicketDetailPanel({
     setSaving(true);
     setNotice(null);
     try {
-      const { id, title, description, dueDate, assigneeEmployeeId } = detail.ticket;
-      const result = change.type === "edit"
-        ? await sendTicketEdit(teamId, id, {
-            expected: { title, description, dueDate },
-            changes: change.changes,
-          })
-        : await sendAssignmentChange(teamId, id, {
-            expectedAssigneeEmployeeId: assigneeEmployeeId,
-            assigneeEmployeeId: change.next,
-          });
+      const result = await submitChange(teamId, detail.ticket, change);
       if (result.status === 401) {
         panelRef.current?.close();
         router.replace("/login");
@@ -114,9 +125,13 @@ export default function TicketDetailPanel({
         }
         if (result.status === 400 || result.status === 403) {
           setEditing(false);
-          setNotice({ error: true, text: change.type === "edit"
-            ? "編集する権限がありません。最新の内容を表示しています。"
-            : "変更できませんでした。権限と候補を再確認してください。" });
+          const messages = {
+            edit: "編集する権限がありません。最新の内容を表示しています。",
+            status: "ステータスを変更できません。最新の権限と担当者を確認してください。",
+            assignment: "変更できませんでした。権限と候補を再確認してください。",
+          };
+          setNotice({ error: true, text: messages[change.type] });
+          router.refresh();
           setDetail({ status: "loading" });
           setAttempt((previous) => previous + 1);
           return;
@@ -139,6 +154,18 @@ export default function TicketDetailPanel({
         } else {
           setNotice({ error: false, text: "チケットを保存しました。" });
         }
+        return;
+      }
+
+      if (change.type === "status") {
+        const label = statusLabels[ticket.workStatus];
+        const conflict = result.status === 409 || ticket.workStatus !== change.next;
+        setNotice({
+          error: conflict,
+          text: conflict
+            ? `担当者またはステータスが変わりました。現在は「${label}」です。`
+            : `ステータスを「${label}」に変更しました。`,
+        });
         return;
       }
 
@@ -216,9 +243,11 @@ export default function TicketDetailPanel({
                 チケット #{detail.ticket.ticketNo}
               </span>
 
-              <span className="rounded-full bg-sky-100 px-3 py-1 text-sm font-medium text-sky-900">
-                {statusLabels[detail.ticket.workStatus]}
-              </span>
+              {!detail.ticket.canChangeStatus && (
+                <span className="rounded-full bg-sky-100 px-3 py-1 text-sm font-medium text-sky-900">
+                  {statusLabels[detail.ticket.workStatus]}
+                </span>
+              )}
               {detail.ticket.canEdit && (
                 <button
                   type="button"
@@ -245,6 +274,15 @@ export default function TicketDetailPanel({
               </p>
             )}
 
+            {detail.ticket.canChangeStatus && (
+              <TicketStatus
+                current={detail.ticket.workStatus}
+                labels={statusLabels}
+                saving={saving}
+                onChange={(next) => save({ type: "status", next })}
+              />
+            )}
+
             {/* 担当者と期限はカードと同じルールで表示する。 */}
             <div className="space-y-2 border-y border-slate-200 py-4 dark:border-slate-700">
               <TicketInfo ticket={detail.ticket} viewerEmployeeId={viewerEmployeeId} />
@@ -255,7 +293,7 @@ export default function TicketDetailPanel({
                 saving={saving}
                 onChange={(next) => save({ type: "assignment", next })}
               />
-              {saving && <p role="status" className="text-sm">担当者を変更中…</p>}
+              {saving && <p role="status" className="text-sm">変更を保存中…</p>}
               {notice && (
                 <p
                   role={notice.error ? "alert" : "status"}
@@ -292,7 +330,7 @@ export default function TicketDetailPanel({
               attachments={detail.ticket.attachments}
             />
 
-            <TicketHistory events={detail.ticket.events} />
+            <TicketHistory events={detail.ticket.events} statusLabels={statusLabels} />
           </div>
         )}
 

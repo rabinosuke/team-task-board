@@ -1,6 +1,12 @@
-import type { BoardColumn, BoardTicket } from "@team-task-board/board-contracts/tickets";
+import type { BoardColumn, BoardTicket, WorkStatus } from "@team-task-board/board-contracts/tickets";
 
 export type AssigneeFilter = "all" | "mine" | "unassigned";
+
+// 通常表示は行の指定なし。担当者別の未割当行は null で区別する。
+export function canDropTicket(ticket: BoardTicket, target: WorkStatus, rowId?: string | null) {
+  return ticket.canChangeStatus && ticket.workStatus !== target &&
+    (rowId === undefined || ticket.assigneeEmployeeId === rowId);
+}
 
 // 起票後の案内にも、カードの絞り込みと同じ判定を使う。
 export function matchesAssignee(

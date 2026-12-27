@@ -43,6 +43,7 @@ function isAssigneeOption(
 export type BoardTicket = {
   id: string;
   workStatus: WorkStatus;
+  canChangeStatus: boolean;
   title: string;
   assigneeEmployeeId: string | null;
   // 未割当の場合と、同じ会社の担当者が見つからない場合はnull。
@@ -132,7 +133,7 @@ export type BoardResponse = {
   columns: BoardColumn[];
 };
 
-// カードと詳細で共通の6項目。
+// カードと詳細で共通の項目。
 // 添付の有無はカードだけで使うため除外する。
 type TicketBase = Omit<BoardTicket, "hasAttachments">;
 
@@ -147,6 +148,21 @@ export function isAssignmentChange(value: unknown): value is AssignmentChange {
     "expectedAssigneeEmployeeId" in value && isUuidOrNull(value.expectedAssigneeEmployeeId) &&
     "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
     value.expectedAssigneeEmployeeId !== value.assigneeEmployeeId;
+}
+
+// 表示中の列と担当者も照合し、古い画面から別の担当者の行を動かさない。
+export type StatusChange = {
+  expectedWorkStatus: WorkStatus;
+  expectedAssigneeEmployeeId: string | null;
+  workStatus: WorkStatus;
+};
+
+export function isStatusChange(value: unknown): value is StatusChange {
+  return !!value && typeof value === "object" && Object.keys(value).length === 3 &&
+    "expectedWorkStatus" in value && isWorkStatus(value.expectedWorkStatus) &&
+    "expectedAssigneeEmployeeId" in value && isUuidOrNull(value.expectedAssigneeEmployeeId) &&
+    "workStatus" in value && isWorkStatus(value.workStatus) &&
+    value.expectedWorkStatus !== value.workStatus;
 }
 
 export type TicketAssignment = {
@@ -185,6 +201,7 @@ export type TicketEvent = {
 } & (
   | { eventType: "created" | "approved" }
   | { eventType: "edited"; fields: EditField[] }
+  | { eventType: "status_changed"; beforeWorkStatus: WorkStatus; afterWorkStatus: WorkStatus }
   | {
       eventType: (typeof ASSIGNMENT_EVENTS)[number];
       beforeAssigneeName: string | null;
@@ -193,7 +210,8 @@ export type TicketEvent = {
 );
 
 export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
-  return value === "created" || value === "approved" || value === "edited" || ASSIGNMENT_EVENTS.some((type) => type === value);
+  return value === "created" || value === "approved" || value === "edited" ||
+    value === "status_changed" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
 // 余分な項目（差し戻し理由や修正前の値など）を含む応答も拒否する。
@@ -207,6 +225,12 @@ function isTicketEvent(value: unknown): value is TicketEvent {
 
   if (value.eventType === "created" || value.eventType === "approved") {
     return Object.keys(value).length === 3;
+  }
+  if (value.eventType === "status_changed") {
+    return Object.keys(value).length === 5 &&
+      "beforeWorkStatus" in value && isWorkStatus(value.beforeWorkStatus) &&
+      "afterWorkStatus" in value && isWorkStatus(value.afterWorkStatus) &&
+      value.beforeWorkStatus !== value.afterWorkStatus;
   }
   if (value.eventType === "edited") {
     return Object.keys(value).length === 4 && "fields" in value && Array.isArray(value.fields) &&
@@ -247,13 +271,14 @@ export type TicketDetailResponse = {
   ticket: TicketDetail;
 };
 
-// カードと詳細で共通の6項目はすべて必須。未設定の担当者ID・担当者名・期限は null を許可する。
+// カードと詳細で共通の項目はすべて必須。未設定の担当者ID・担当者名・期限は null を許可する。
 function isTicketBase(value: unknown): value is TicketBase {
   if (value === null || typeof value !== "object") return false;
 
   return (
     "id" in value && isUuid(value.id) &&
     "workStatus" in value && isWorkStatus(value.workStatus) &&
+    "canChangeStatus" in value && typeof value.canChangeStatus === "boolean" &&
     "title" in value && typeof value.title === "string" &&
     "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
     "assigneeName" in value && isStringOrNull(value.assigneeName) &&
@@ -261,7 +286,7 @@ function isTicketBase(value: unknown): value is TicketBase {
   );
 }
 
-function isWorkStatus(value: unknown): value is WorkStatus {
+export function isWorkStatus(value: unknown): value is WorkStatus {
   return WORK_STATUSES.some((status) => status === value);
 }
 
@@ -321,7 +346,7 @@ function isTicketDetail(
     "archivedAt" in value &&
     (
       value.archivedAt === null ||
-      (typeof value.archivedAt === "string" && !value.canEdit)
+      (typeof value.archivedAt === "string" && !value.canEdit && !value.canChangeStatus)
     )
   );
 }

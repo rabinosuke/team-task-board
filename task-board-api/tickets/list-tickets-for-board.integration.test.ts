@@ -274,6 +274,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: employeeB.id,
       assigneeName: employeeB.fullName,
       dueDate: "2026-12-31",
+      canChangeStatus: true,
       hasAttachments: true,
     },
 
@@ -285,6 +286,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: null,
       assigneeName: null,
       dueDate: null,
+      canChangeStatus: true,
       hasAttachments: false,
     },
 
@@ -296,6 +298,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: employeeB.id,
       assigneeName: employeeB.fullName,
       dueDate: null,
+      canChangeStatus: true,
       hasAttachments: false,
     },
   ]);
@@ -319,6 +322,7 @@ dbTest("所属チームの表示対象チケットだけを取得する", async 
       assigneeEmployeeId: null,
       assigneeName: null,
       dueDate: null,
+      canChangeStatus: true,
       hasAttachments: false,
     },
   ]);

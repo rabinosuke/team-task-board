@@ -1,4 +1,7 @@
-import { readCreatedTicket, readTicketDetail, type AssignmentChange, type TicketEdit } from "@team-task-board/board-contracts/tickets";
+import {
+  readCreatedTicket, readTicketDetail, type AssignmentChange, type StatusChange,
+  type TicketDetail, type TicketEdit, type WorkStatus,
+} from "@team-task-board/board-contracts/tickets";
 
 // ボードAPIから具体的な案内が返らない場合も、状況に合うメッセージを出す。
 function errorMessage(status: number, body: unknown) {
@@ -82,7 +85,21 @@ export async function sendTicketEdit(teamId: string, ticketId: string, edit: Tic
   return patchTicket(ticketUrl(teamId, ticketId), ticketId, edit);
 }
 
-async function patchTicket(url: string, ticketId: string, change: AssignmentChange | TicketEdit) {
+// ドラッグでも詳細でも、表示時の担当と列を一緒に送る。
+export function sendStatusChange(
+  teamId: string,
+  ticket: Pick<TicketDetail, "id" | "workStatus" | "assigneeEmployeeId">,
+  workStatus: WorkStatus,
+) {
+  const change: StatusChange = {
+    expectedWorkStatus: ticket.workStatus,
+    expectedAssigneeEmployeeId: ticket.assigneeEmployeeId,
+    workStatus,
+  };
+  return patchTicket(`${ticketUrl(teamId, ticket.id)}/status`, ticket.id, change);
+}
+
+async function patchTicket(url: string, ticketId: string, change: AssignmentChange | TicketEdit | StatusChange) {
   const response = await fetch(url, {
     method: "PATCH",
     // 応答が途切れても、パネルの操作を再開できるようにする。
