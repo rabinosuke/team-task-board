@@ -24,11 +24,11 @@
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番用の `last_ticket_no` 列だけ更新 |
 | 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
-| チケット | なし | 検索・登録 |
-| チケット履歴 | なし | 登録、[変更履歴の表示に使う5列](#履歴の公開範囲)だけ検索 |
+| チケット | なし | 検索・登録、`assignee_employee_id`・`updated_at` だけ更新 |
+| チケット履歴 | なし | 登録、[変更履歴の表示に使う7列](#履歴の公開範囲)だけ検索 |
 | 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列だけ検索 |
 
-[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可した。
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -307,7 +307,9 @@ erDiagram
 - **申請詳細**　直接起票を除き、`created_by_employee_id` が本人、または現在のチームで承認権限がある場合に限る。`approval_scope` が `leaders` ならリーダー、`selected_members` ならリーダーと承認を個別に許可された人、`all_members` なら全員に権限がある。過去の承認者であることは閲覧条件にしない。
 - **再提出時の保存**　[現在の起票処理](../task-board-api/tickets/create-ticket.ts)が `after_values` に保存するのはID・番号・申請状態・作業フェーズだけ。再提出時はタイトル・説明・期限を上書きする前に元の値を読み、修正前後の値を `before_values` と `after_values` に記録する。記録のない過去の値は推測しない。
 
-**0011の参照権限**　変更履歴表示には `id`、`ticket_id`、`actor_employee_id`、`event_type`、`occurred_at` の5列だけを `task_board_api` に参照許可する。列の権限は全行に及ぶため、操作の絞り込みはボードAPIでも行う。変更前後の値や理由の参照は、それらを表示する機能の実装時に追加する。履歴を分けるためのテーブル追加は不要。
+**履歴の参照権限**　0011で `id`、`ticket_id`、`actor_employee_id`、`event_type`、`occurred_at` の5列、0012で `before_values`・`after_values` を追加した。`reason` は参照不可。列の権限は全行に及ぶため、[履歴取得](../task-board-api/tickets/list-ticket-events.ts)で操作種別を限定し、通常の詳細には担当変更時の氏名だけをJSONから取り出して返す。
+
+**担当変更の保存**　[更新処理](../task-board-api/tickets/change-ticket-assignee.ts)は対象チケット1件を `FOR UPDATE` でロックし、表示時の担当者との一致、[現在の権限](../task-board-api/teams/get-ticket-permissions.ts)、変更先の所属を確認する。引き受けに `self_assign_enabled`、割り振りと解除にそれぞれ `assign`・`unassign`、引き継ぎに `reassign_scope` と `reassign` を使う。変更前後の `assigneeEmployeeId` とその時点の `assigneeName` を履歴に保存する。
 
 ### 管理操作履歴 `admin_events`
 

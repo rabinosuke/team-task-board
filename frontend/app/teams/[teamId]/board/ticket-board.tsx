@@ -202,6 +202,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       <TicketDetailPanel
         teamId={team.teamId}
         ticketId={selectedId}
+        filter={filter}
         viewerEmployeeId={viewerEmployeeId}
         statusLabels={Object.fromEntries(columns.map((column) => [column.workStatus, column.label]))}
         onClose={closeDetail}

@@ -1,6 +1,6 @@
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
-import { isTicketEventType, type TicketEvent } from "@team-task-board/board-contracts/tickets";
+import { ASSIGNMENT_EVENTS, isTicketEventType, type TicketEvent } from "@team-task-board/board-contracts/tickets";
 import { getDb } from "@team-task-board/db-client";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
@@ -20,6 +20,8 @@ export async function listTicketEvents(
       eventType: ticketEvents.eventType,
       actorName: employees.fullName,
       occurredAt: ticketEvents.occurredAt,
+      beforeName: sql<string | null>`${ticketEvents.beforeValues}->>'assigneeName'`,
+      afterName: sql<string | null>`${ticketEvents.afterValues}->>'assigneeName'`,
     })
     .from(tickets)
     .innerJoin(teamMemberships, conditions.membership)
@@ -33,14 +35,23 @@ export async function listTicketEvents(
       eq(tickets.id, ticketId),
       // 承認済みでも、申請・差し戻し・再提出の経緯は通常の詳細に出さない。
       or(
+        inArray(ticketEvents.eventType, ASSIGNMENT_EVENTS),
         and(eq(tickets.approvalStatus, "not_required"), eq(ticketEvents.eventType, "created")),
         and(eq(tickets.approvalStatus, "approved"), eq(ticketEvents.eventType, "approved")),
       ),
     ))
     .orderBy(asc(ticketEvents.occurredAt), asc(ticketEvents.id));
 
-  return rows.map(({ eventType, actorName, occurredAt }) => {
+  return rows.map(({ eventType, actorName, occurredAt, beforeName, afterName }) => {
     if (!isTicketEventType(eventType)) throw new Error("公開対象外の操作です。");
-    return { eventType, actorName, occurredAt: occurredAt.toISOString() };
+    const common = { actorName, occurredAt: occurredAt.toISOString() };
+    if (eventType === "created" || eventType === "approved") return { eventType, ...common };
+    return {
+      eventType,
+      ...common,
+      beforeAssigneeName: eventType === "reassigned" || eventType === "unassigned"
+        ? beforeName ?? "氏名未取得" : null,
+      afterAssigneeName: eventType === "unassigned" ? null : afterName ?? "氏名未取得",
+    };
   });
 }

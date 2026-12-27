@@ -1,4 +1,4 @@
-import { readCreatedTicket, readTicketDetail } from "@team-task-board/board-contracts/tickets";
+import { readCreatedTicket, readTicketDetail, type AssignmentChange } from "@team-task-board/board-contracts/tickets";
 
 // ボードAPIから具体的な案内が返らない場合も、状況に合うメッセージを出す。
 function errorMessage(status: number, body: unknown) {
@@ -46,6 +46,13 @@ function ticketUrl(teamId: string, ticketId: string) {
   return `/api/teams/${encodeURIComponent(teamId)}/tickets/${encodeURIComponent(ticketId)}`;
 }
 
+// 取得・担当変更の両方で、添付と履歴を含む詳細と、選択したIDの一致を確認する。
+async function readSelectedTicket(response: Response, ticketId: string) {
+  const ticket = readTicketDetail(await response.json());
+  if (ticket.id !== ticketId) throw new Error("チケットIDが一致しません");
+  return ticket;
+}
+
 // カードを押したときに、選んだチケットを1件取得する。
 export async function fetchTicketDetail(
   teamId: string,
@@ -63,13 +70,23 @@ export async function fetchTicketDetail(
     return { ok: false, status: response.status } as const;
   }
 
-  // 添付・変更履歴を含む応答を検査し、選択したチケットかも確認する。
-  const ticket = readTicketDetail(await response.json());
-  if (ticket.id !== ticketId) {
-    throw new Error("チケットIDが一致しません");
+  return { ok: true, ticket: await readSelectedTicket(response, ticketId) } as const;
+}
+
+// 保存時と競合時はどちらも、最新の詳細を受け取る。
+export async function sendAssignmentChange(teamId: string, ticketId: string, change: AssignmentChange) {
+  const response = await fetch(`${ticketUrl(teamId, ticketId)}/assignee`, {
+    method: "PATCH",
+    // 応答が途切れても、パネルの操作を再開できるようにする。
+    signal: AbortSignal.timeout(30000),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (response.status !== 200 && response.status !== 409) {
+    return { status: response.status, ticket: null };
   }
 
-  return { ok: true, ticket } as const;
+  return { status: response.status, ticket: await readSelectedTicket(response, ticketId) };
 }
 
 // ファイル本体は一覧を開いた時点では取得しない。

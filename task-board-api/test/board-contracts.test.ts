@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
 import {
+  isAssignmentChange,
   readBoard,
   readCreatedTicket,
   readTicketDetail,
@@ -226,6 +227,7 @@ const detail: TicketDetail = {
   dueDate: null,
   archivedAt: null,
   attachments: [],
+  assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [],
 };
 
@@ -254,7 +256,7 @@ test("詳細は添付一覧を必須とし、欠落・重複・不正な添付�
   }
 });
 
-test("変更履歴は直接起票と承認だけを受け取り、非公開の履歴や余分な項目を拒否する", () => {
+test("変更履歴は直接起票と承認を受け取り、非公開の履歴や余分な項目を拒否する", () => {
   const event = { eventType: "created", actorName: "起票者", occurredAt: "2026-12-27T04:00:00.000Z" };
   const read = (events: unknown) => readTicketDetail({ ticket: { ...detail, events } });
   expect(read([event]).events).toEqual([event]);
@@ -267,6 +269,39 @@ test("変更履歴は直接起票と承認だけを受け取り、非公開の�
   ]) {
     expect(() => read(invalid)).toThrow();
   }
+});
+
+test("担当変更は元の担当と変更先だけを必須とし、不正な権限や候補を拒否する", () => {
+  const id = randomUUID();
+  const change = { expectedAssigneeEmployeeId: null, assigneeEmployeeId: id };
+  expect(isAssignmentChange(change)).toBe(true);
+  for (const invalid of [
+    null, { assigneeEmployeeId: id }, { ...change, expectedAssigneeEmployeeId: id },
+    { ...change, assigneeEmployeeId: "invalid" }, { ...change, workStatus: "done" },
+  ]) expect(isAssignmentChange(invalid)).toBe(false);
+
+  const options = [{ employeeId: id, fullName: "担当者" }];
+  const assignment = { ...detail.assignment, canAssign: true, options };
+  const read = (value: unknown) => readTicketDetail({ ticket: { ...detail, assignment: value } });
+  expect(read(assignment).assignment).toEqual(assignment);
+  for (const invalid of [
+    undefined, null, { ...assignment, canAssign: false }, { ...assignment, canClaim: 1 },
+    { ...assignment, canReassign: true }, { ...assignment, options: [{}] },
+    { ...assignment, options: [...options, ...options] },
+  ]) expect(() => read(invalid)).toThrow();
+});
+
+test("担当履歴では変更前後の氏名だけを追加し、余分な情報や矛盾する未割当を拒否する", () => {
+  const event = {
+    eventType: "claimed", actorName: "社員A", occurredAt: "2026-12-27T04:00:00.000Z",
+    beforeAssigneeName: null, afterAssigneeName: "社員A",
+  };
+  const read = (value: unknown) => readTicketDetail({ ticket: { ...detail, events: [value] } });
+  expect(read(event).events).toEqual([event]);
+  for (const invalid of [
+    { reason: "非公開" }, { beforeValues: {} }, { eventType: "approved" },
+    { eventType: "reassigned" }, { afterAssigneeName: null }, { beforeAssigneeName: "担当者" },
+  ]) expect(() => read({ ...event, ...invalid })).toThrow();
 });
 
 test("詳細の項目不足や不正な番号・フェーズ・説明を拒否する", () => {

@@ -8,6 +8,8 @@ import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketAttachments } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
+import { getAssignmentPermissions } from "../teams/get-ticket-permissions";
+import { listActiveAssignees } from "../teams/list-assignee-options";
 import { listTicketEvents } from "./list-ticket-events";
 import { activeTicketAttachment, ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
 
@@ -62,13 +64,24 @@ export async function getTicketDetail(
   }] : []);
 
   // 添付と履歴を同時にJOINすると、添付件数 × 履歴件数の行ができるので分けて取得する。
-  const events = await listTicketEvents(employee, teamId, ticketId);
+  const [events, permissions] = await Promise.all([
+    listTicketEvents(employee, teamId, ticketId),
+    getAssignmentPermissions(employee, teamId, ticket),
+  ]);
+  if (!permissions) return null;
+
+  // 未割当から本人への変更は「自分が引き受ける」に一本化する。
+  const excludedId = ticket.assigneeEmployeeId ?? employee.employeeId;
+  const options = permissions.canAssign || permissions.canReassign
+    ? (await listActiveAssignees(employee, teamId)).filter((p) => p.employeeId !== excludedId)
+    : [];
 
   return {
     ...ticket,
     workStatus: ticket.workStatus,
     archivedAt: ticket.archivedAt?.toISOString() ?? null,
     attachments,
+    assignment: { ...permissions, options },
     events,
   };
 }

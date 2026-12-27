@@ -6,15 +6,16 @@ import { activeMembershipCondition } from "./active-membership";
 // ボードAPIと画面で同じ起票権限の型を使う。
 import type { TicketPermissions } from "@team-task-board/board-contracts/tickets";
 
-// ログイン中の社員の起票権限を取得する。
-export async function getTicketPermissions(
+type Reader = Pick<ReturnType<typeof getDb>, "select">;
+
+// 起票と既存チケットの担当変更で、同じ所属条件・個別権限を使う。
+async function getMemberRules(
   employee: EmployeeIdentity,
   teamId: string,
 
   // 通常のDB接続、または保存中のトランザクションを使用する。
-  db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
-
-): Promise<TicketPermissions | null> {
+  db: Reader,
+) {
 
   // 指定された個別権限を持っているか確認する。
   function hasGrant(code: string) {
@@ -40,6 +41,10 @@ export async function getTicketPermissions(
 
       // 担当者を割り振る個別権限。
       assign: hasGrant("assign"),
+      selfAssignEnabled: teams.selfAssignEnabled,
+      reassignScope: teams.reassignScope,
+      reassign: hasGrant("reassign"),
+      unassign: hasGrant("unassign"),
     })
 
     // チーム所属テーブルを検索する。
@@ -65,7 +70,17 @@ export async function getTicketPermissions(
     // 該当するデータを1件取得する。
     .limit(1);
 
-  // 所属情報が存在しなければ終了する。
+  return member;
+}
+
+// ログイン中の社員の起票権限を取得する。
+export async function getTicketPermissions(
+  employee: EmployeeIdentity,
+  teamId: string,
+  db: Reader = getDb(),
+): Promise<TicketPermissions | null> {
+  const member = await getMemberRules(employee, teamId, db);
+
   if (!member) {
     return null;
   }
@@ -100,5 +115,30 @@ export async function getTicketPermissions(
   return {
     mode: "forbidden",
     canAssign: false,
+  };
+}
+
+// 既存チケットの担当変更は、起票できないメンバーにも個別に許可できる。
+export async function getAssignmentPermissions(
+  employee: EmployeeIdentity,
+  teamId: string,
+  ticket: { assigneeEmployeeId: string | null; archivedAt: Date | null },
+  db: Reader = getDb(),
+) {
+  const member = await getMemberRules(employee, teamId, db);
+  if (!member) return null;
+
+  const leader = member.role === "leader";
+  const unassigned = !ticket.archivedAt && ticket.assigneeEmployeeId === null;
+  const assigned = !ticket.archivedAt && ticket.assigneeEmployeeId !== null;
+
+  return {
+    canClaim: unassigned && member.selfAssignEnabled,
+    canAssign: unassigned && (leader || member.assign),
+    canReassign: assigned && (
+      leader || member.reassignScope === "all_members" ||
+      (member.reassignScope === "selected_members" && member.reassign)
+    ),
+    canUnassign: assigned && (leader || member.unassign),
   };
 }

@@ -5,13 +5,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withEmployeeSession } from "../platform/with-employee-session";
 import { findTeamForEmployee } from "./list-teams-for-employee";
 
-// チーム・ボード・チケット・添付の取得で使う共通処理。
+// チーム・ボード・チケット・添付の操作に共通する所属確認。
 export function withTeamAccess<T>(
   request: NextRequest,
   params: Promise<{ teamId: string }>,
   resourceName: string,
 
-  // 所属を確認した後に実行する取得処理。
+  // 所属を確認した後に実行する処理。
   load: (employee: CurrentEmployee, team: TeamSummary) =>
     T | null | Promise<T | null>,
 
@@ -43,7 +43,7 @@ export function withTeamAccess<T>(
       );
     }
 
-    // ダウンロードのバイナリ応答は、そのまま返す。
+    // ダウンロードや担当変更のように個別の応答を作った場合は、そのまま返す。
     if (result instanceof NextResponse) return result;
 
     // 取得したデータをJSON形式で返す。

@@ -4,6 +4,10 @@ import TicketTime from "./ticket-time";
 const actions = {
   created: "チケットを起票しました",
   approved: "起票申請を承認しました",
+  claimed: "担当を引き受けました",
+  assigned: "担当者を割り振りました",
+  reassigned: "担当を引き継ぎました",
+  unassigned: "未割当に戻しました",
 } satisfies Record<TicketEvent["eventType"], string>;
 
 // 通常の詳細APIが返した変更履歴だけを、操作日時の古い順に表示する。
@@ -30,7 +34,8 @@ export default function TicketHistory({ events }: { events: TicketEvent[] }) {
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d={event.eventType === "approved" ? "m5 12 4 4L19 6" : "M12 5v14M5 12h14"} />
+                  <path d={event.eventType === "approved" ? "m5 12 4 4L19 6"
+                    : event.eventType === "created" ? "M12 5v14M5 12h14" : "M4 12h16m-6-6 6 6-6 6"} />
                 </svg>
               </span>
               <div className="min-w-0 wrap-anywhere">
@@ -38,6 +43,11 @@ export default function TicketHistory({ events }: { events: TicketEvent[] }) {
                   <span className="font-semibold">{event.actorName ?? "氏名未取得"}</span>
                   が{actions[event.eventType]}
                 </p>
+                {"beforeAssigneeName" in event && (
+                  <p className="my-1 text-sm text-slate-700 dark:text-slate-200">
+                    {event.beforeAssigneeName ?? "未割当"} → {event.afterAssigneeName ?? "未割当"}
+                  </p>
+                )}
                 <p className="mt-0.5 text-xs tabular-nums text-slate-600 dark:text-slate-300">
                   <TicketTime value={event.occurredAt} />
                 </p>

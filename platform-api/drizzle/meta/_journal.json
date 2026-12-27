@@ -85,6 +85,13 @@
       "when": 1798358569738,
       "tag": "0011_grant_ticket_event_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798360907922,
+      "tag": "0012_grant_ticket_assignee_change",
+      "breakpoints": true
     }
   ]
 }

@@ -95,8 +95,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
-  test("ボードAPIは変更履歴の5列だけを読める", async () => {
-    // reason・before_values・after_values の参照権限が付いても検知する。
+  test("ボードAPIは履歴の基本5列と変更前後の値だけを読める", async () => {
+    // 差し戻し理由の読み取りは引き続き禁止する。
     const result = await getDb().$client.query(`
       SELECT attname
       FROM pg_attribute
@@ -107,8 +107,20 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     `);
 
     expect(result.rows.map((row) => row.attname)).toEqual([
-      "actor_employee_id", "event_type", "id", "occurred_at", "ticket_id",
+      "actor_employee_id", "after_values", "before_values", "event_type", "id", "occurred_at", "ticket_id",
     ]);
+  });
+
+  test("ボードAPIで更新できるチケットの列は担当者と更新日時だけ", async () => {
+    const result = await getDb().$client.query(`
+      SELECT attname
+      FROM pg_attribute
+      WHERE attrelid = 'public.tickets'::regclass
+        AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege('task_board_api', attrelid, attnum, 'UPDATE')
+      ORDER BY attname
+    `);
+    expect(result.rows.map((row) => row.attname)).toEqual(["assignee_employee_id", "updated_at"]);
   });
 
   // チームテーブルの更新権限を確認する。

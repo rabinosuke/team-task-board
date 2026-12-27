@@ -26,10 +26,20 @@ export async function listAssigneeOptions(
     return [];
   }
 
+  return listActiveAssignees(employee, teamId);
+}
+
+// 起票と担当変更の候補、保存時の対象者確認で同じ所属条件を使う。
+export function listActiveAssignees(
+  employee: EmployeeIdentity,
+  teamId: string,
+  db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
+  targetId?: string,
+) {
   // 同じ所属テーブルを、本人用と候補者用に分けて使う。
   const candidate = alias(teamMemberships, "candidate");
 
-  return getDb()
+  return db
 
     // 担当者の内部IDと氏名を取得する。
     .select({
@@ -48,6 +58,7 @@ export async function listAssigneeOptions(
         eq(candidate.companyId, teamMemberships.companyId),
         eq(candidate.teamId, teamMemberships.teamId),
         isNull(candidate.leftAt),
+        targetId ? eq(candidate.employeeId, targetId) : undefined,
       ),
     )
 

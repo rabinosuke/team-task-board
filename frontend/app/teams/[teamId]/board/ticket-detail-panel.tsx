@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TicketDetail } from "@team-task-board/board-contracts/tickets";
-import { fetchTicketDetail } from "./ticket-api";
+import { matchesAssignee, type AssigneeFilter } from "./board-view";
+import TicketAssignmentControls from "./ticket-assignment";
+import { fetchTicketDetail, sendAssignmentChange } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
 import TicketHistory from "./ticket-history";
@@ -10,6 +12,7 @@ type TicketDetailPanelProps = {
   teamId: string;
   ticketId: string | null;
   viewerEmployeeId: string;
+  filter: AssigneeFilter;
   statusLabels: Record<string, string>;
   onClose: () => void;
 };
@@ -23,12 +26,14 @@ type DetailState =
 
 // ボード全体で1つのパネルを持ち、カードの位置が変わっても開いた状態を保つ。
 export default function TicketDetailPanel({
-  teamId, ticketId, viewerEmployeeId, statusLabels, onClose,
+  teamId, ticketId, viewerEmployeeId, filter, statusLabels, onClose,
 }: TicketDetailPanelProps) {
   const router = useRouter();
   const panelRef = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -65,14 +70,68 @@ export default function TicketDetailPanel({
     return () => controller.abort();
   }, [teamId, ticketId, attempt, router]);
 
+  async function changeAssignee(next: string | null) {
+    if (saving || detail.status !== "success") return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const result = await sendAssignmentChange(teamId, detail.ticket.id, {
+        expectedAssigneeEmployeeId: detail.ticket.assigneeEmployeeId,
+        assigneeEmployeeId: next,
+      });
+      if (result.status === 401) {
+        panelRef.current?.close();
+        router.replace("/login");
+        return;
+      }
+      if (result.status === 404) {
+        setDetail({ status: "not-found" });
+        router.refresh();
+        return;
+      }
+      if (!result.ticket) {
+        if (result.status === 400 || result.status === 403) {
+          setNotice({ error: true, text: "変更できませんでした。権限と候補を再確認してください。" });
+          setDetail({ status: "loading" });
+          setAttempt((previous) => previous + 1);
+          return;
+        }
+        throw new Error("担当変更の結果が不明です。");
+      }
+
+      const ticket = result.ticket;
+      setDetail({ status: "success", ticket });
+      // 選択中の表示方法・絞り込みと詳細パネルを維持して、ボードの件数と行を更新する。
+      router.refresh();
+      if (result.status === 409 || ticket.assigneeEmployeeId !== next) {
+        const name = ticket.assigneeEmployeeId ? ticket.assigneeName ?? "氏名未取得" : "未割当";
+        setNotice({ error: true, text: `ほかの人が担当者を変更しました。現在の担当者は「${name}」です。` });
+        return;
+      }
+      const mine = next === viewerEmployeeId;
+      let text = mine ? "自分の担当になりました。" : next ? "担当者を変更しました。" : "未割当に戻しました。";
+      if (!matchesAssignee(next, filter, viewerEmployeeId)) {
+        const destination = mine ? "自分の担当" : next ? "すべて" : "未割当";
+        text += `現在の絞り込みの対象外です。「${destination}」で確認できます。`;
+      }
+      setNotice({ error: false, text });
+    } catch {
+      setNotice({ error: true, text: "保存結果を確認できません。再送する前に詳細を開き直してください。" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <dialog
       ref={panelRef}
       aria-label="チケット詳細"
+      onCancel={(event) => { if (saving) event.preventDefault(); }}
       onClose={(event) => {
         // 閉じるボタンとEscキーの両方に対応する。
         if (event.currentTarget.open) return;
         onClose();
+        setNotice(null);
         setDetail({ status: "loading" });
       }}
       className="m-0 ml-auto h-dvh max-h-none w-full max-w-md bg-white p-6 text-slate-900 wrap-anywhere backdrop:bg-black/40 dark:bg-slate-900 dark:text-slate-100"
@@ -83,6 +142,7 @@ export default function TicketDetailPanel({
         </h2>
         <button
           type="button"
+          disabled={saving}
           onClick={() => panelRef.current?.close()}
           className="shrink-0 rounded border px-3 py-2"
         >
@@ -118,6 +178,24 @@ export default function TicketDetailPanel({
             {/* 担当者と期限はカードと同じルールで表示する。 */}
             <div className="space-y-2 border-y border-slate-200 py-4 dark:border-slate-700">
               <TicketInfo ticket={detail.ticket} viewerEmployeeId={viewerEmployeeId} />
+              <TicketAssignmentControls
+                key={detail.ticket.assigneeEmployeeId ?? "unassigned"}
+                assignment={detail.ticket.assignment}
+                viewerEmployeeId={viewerEmployeeId}
+                saving={saving}
+                onChange={changeAssignee}
+              />
+              {saving && <p role="status" className="text-sm">担当者を変更中…</p>}
+              {notice && (
+                <p
+                  role={notice.error ? "alert" : "status"}
+                  className={notice.error
+                    ? "rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                    : "rounded-md bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"}
+                >
+                  {notice.text}
+                </p>
+              )}
             </div>
 
             <section>

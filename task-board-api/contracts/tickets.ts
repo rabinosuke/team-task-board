@@ -133,27 +133,82 @@ export type BoardResponse = {
 // 添付の有無はカードだけで使うため除外する。
 type TicketBase = Omit<BoardTicket, "hasAttachments">;
 
-// 通常のチケット詳細に表示できる操作。申請履歴は含めない。
-export type TicketEvent = {
-  eventType: "created" | "approved";
-  actorName: string | null;
-  occurredAt: string;
+// 画面を開いた時点の担当者も必須。null は未割当を表す。
+export type AssignmentChange = {
+  expectedAssigneeEmployeeId: string | null;
+  assigneeEmployeeId: string | null;
 };
 
+export function isAssignmentChange(value: unknown): value is AssignmentChange {
+  return !!value && typeof value === "object" && Object.keys(value).length === 2 &&
+    "expectedAssigneeEmployeeId" in value && isUuidOrNull(value.expectedAssigneeEmployeeId) &&
+    "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
+    value.expectedAssigneeEmployeeId !== value.assigneeEmployeeId;
+}
+
+export type TicketAssignment = {
+  canClaim: boolean;
+  canAssign: boolean;
+  canReassign: boolean;
+  canUnassign: boolean;
+  options: AssigneeOption[];
+};
+
+function isAssignment(value: unknown, current: string | null): value is TicketAssignment {
+  if (!value || typeof value !== "object" ||
+    !("canClaim" in value) || typeof value.canClaim !== "boolean" ||
+    !("canAssign" in value) || typeof value.canAssign !== "boolean" ||
+    !("canReassign" in value) || typeof value.canReassign !== "boolean" ||
+    !("canUnassign" in value) || typeof value.canUnassign !== "boolean" ||
+    !("options" in value) || !Array.isArray(value.options)) return false;
+  if (current === null ? value.canReassign || value.canUnassign : value.canClaim || value.canAssign) {
+    return false;
+  }
+  if (!value.canAssign && !value.canReassign && value.options.length) return false;
+  const ids = new Set<string>();
+  for (const option of value.options) {
+    if (!isAssigneeOption(option) || option.employeeId === current || ids.has(option.employeeId)) return false;
+    ids.add(option.employeeId);
+  }
+  return true;
+}
+
+export const ASSIGNMENT_EVENTS = ["claimed", "assigned", "reassigned", "unassigned"] as const;
+
+// 公開用の履歴には担当者名だけを含め、保存したJSON全体は渡さない。
+export type TicketEvent = {
+  actorName: string | null;
+  occurredAt: string;
+} & (
+  | { eventType: "created" | "approved" }
+  | {
+      eventType: (typeof ASSIGNMENT_EVENTS)[number];
+      beforeAssigneeName: string | null;
+      afterAssigneeName: string | null;
+    }
+);
+
 export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
-  return value === "created" || value === "approved";
+  return value === "created" || value === "approved" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
 // 余分な項目（差し戻し理由や修正前の値など）を含む応答も拒否する。
 function isTicketEvent(value: unknown): value is TicketEvent {
-  if (!value || typeof value !== "object" || Object.keys(value).length !== 3) return false;
+  if (!value || typeof value !== "object") return false;
   if (!("occurredAt" in value) || typeof value.occurredAt !== "string") return false;
   const timestamp = Date.parse(value.occurredAt);
-  return (
-    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value.occurredAt &&
-    "eventType" in value && isTicketEventType(value.eventType) &&
-    "actorName" in value && isStringOrNull(value.actorName)
-  );
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== value.occurredAt ||
+    !("eventType" in value) || !isTicketEventType(value.eventType) ||
+    !("actorName" in value) || !isStringOrNull(value.actorName)) return false;
+
+  if (value.eventType === "created" || value.eventType === "approved") {
+    return Object.keys(value).length === 3;
+  }
+  if (Object.keys(value).length !== 5 || !("beforeAssigneeName" in value) ||
+      !("afterAssigneeName" in value)) return false;
+  const fromUnassigned = value.eventType === "claimed" || value.eventType === "assigned";
+  return (fromUnassigned ? value.beforeAssigneeName === null : typeof value.beforeAssigneeName === "string") &&
+    (value.eventType === "unassigned" ? value.afterAssigneeName === null : typeof value.afterAssigneeName === "string");
 }
 
 // チケット詳細画面で使用するデータの型。
@@ -170,6 +225,8 @@ export type TicketDetail = TicketBase & {
 
   // 削除されていない添付資料の一覧。
   attachments: TicketAttachment[];
+
+  assignment: TicketAssignment;
 
   // 閲覧可能な変更履歴。該当する記録がなければ空配列。
   events: TicketEvent[];
@@ -246,6 +303,7 @@ function isTicketDetail(
     ) &&
 
     "attachments" in value && isTicketAttachmentList(value.attachments) &&
+    "assignment" in value && isAssignment(value.assignment, value.assigneeEmployeeId) &&
     "events" in value && Array.isArray(value.events) && value.events.every(isTicketEvent) &&
 
     // アーカイブ日時がnullまたは文字列であることを確認する。

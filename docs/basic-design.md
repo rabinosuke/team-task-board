@@ -62,6 +62,7 @@
 | チーム情報を単独で取得 | `GET /api/teams/{teamId}` | ボードAPI。閲覧できる場合に `{ team }` を返す |
 | チームのボードを開く | `GET /api/teams/{teamId}/board` | ボードAPI。1回の応答 `{ team, columns }` でチーム名・役割・[本人の社員ID](#ボードでの担当者名の取得)・起票権限・担当者候補と列ごとのカードを返す |
 | チケット詳細を1件取得 | `GET /api/teams/{teamId}/tickets/{ticketId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/route.ts)。閲覧できる場合は `200` と添付一覧と変更履歴を含む `{ ticket }` を返す |
+| 担当者を変更 | `PATCH /api/teams/{teamId}/tickets/{ticketId}/assignee` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/assignee/route.ts)。保存成功は `200`、競合は `409`。いずれも最新の `{ ticket }` を返す |
 | 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
@@ -328,6 +329,8 @@
 ### 担当者の変更
 
 - 担当者の割り振り・引き継ぎは[担当変更の権限](requirements.md#担当者の割り振りと変更)に従い、詳細の担当欄から行う。引き受け・解除を含め、保存時に最新の担当者と権限を確認し、変更前後を履歴に残す。ほかの人が先に引き受けていた場合は上書きせず、最新の担当者を表示する。
+- 詳細APIの `ticket.assignment` が4操作の可否と選択候補を返す。割り振り・引き継ぎができる場合だけ同じチームの現役メンバーを候補にし、引き継ぎでは現在の担当者を除く。未割当から自分への変更は「自分が引き受ける」にまとめる。
+- [担当欄](../frontend/app/teams/%5BteamId%5D/board/ticket-assignment.tsx)から、表示時の担当者ID `expectedAssigneeEmployeeId` と変更先のID `assigneeEmployeeId` を送る。未割当は `null` とする。操作の種類はAPIが本人と変更前後のIDから判定する。保存後と競合時は[ボードの表示条件](#更新後のボードへの反映)を保って再取得し、同じ詳細パネルを更新する。通信障害時は自動再送しない。
 - 自分で引き受けられる設定のチームでは、未割当チケットの担当欄に「自分が引き受ける」を表示する。押すと、ログイン中のメンバーが担当者になる。
 - リーダーまたは「未割当に戻す」を個別に許可されたメンバーが、担当者のいるチケットを開くと、担当欄に「未割当に戻す」を表示する。
 - 実行後は担当欄を「未割当」に変更し、操作した人、日時、元の担当者と変更後の「未割当」を履歴に残す。
@@ -356,7 +359,7 @@
 
 #### 履歴の取得と応答
 
-[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）と承認（`approved`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更などの操作は各機能の実装時に追加する。
+[変更履歴の検索](../task-board-api/tickets/list-ticket-events.ts)は直接起票（`created`）、承認（`approved`）、公開後の担当変更（`claimed`・`assigned`・`reassigned`・`unassigned`）を対象にする。添付と履歴の重複を防ぐため、詳細API内で分けて検索し、操作日時・履歴IDの昇順に返す。[変更履歴欄](../frontend/app/teams/%5BteamId%5D/board/ticket-history.tsx)は日本時間で表示する。担当変更には、変更時点の担当者名を `beforeAssigneeName` と `afterAssigneeName` で添える。`null` は「未割当」と表示する。
 
 - ボードの一覧には履歴を含めない。カードを開いたときの詳細APIで、[チケットと同じ閲覧条件](../task-board-api/tickets/ticket-query-conditions.ts)を満たすものに限り、[公開できる操作](db-design.md#履歴の公開範囲)を `ticket.events` に入れる。該当なしは空配列とする。
 - 承認の記録から返すのは承認した人・日時・操作種別だけとする。申請履歴の件数や理由、承認前の値、DBの変更前後のJSON全体は返さない。APIで返す項目を選び、[共通の応答チェック](../task-board-api/contracts/tickets.ts)でも操作ごとに検査する。
