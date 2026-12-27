@@ -6,7 +6,7 @@ import { getTicketDetail } from "./get-ticket-detail";
 
 type ChangeResult = "saved" | "unchanged" | "missing" | "conflict" | NextResponse;
 
-// 担当変更・本文編集・ステータス変更・添付操作で、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
+// 担当変更・本文編集・ステータス変更・添付操作・アーカイブで、認証・送信元・対象IDの検査と、最新の詳細の返し方をそろえる。
 export function withTicketChange(
   request: NextRequest,
   params: Promise<{ teamId: string; ticketId: string }>,

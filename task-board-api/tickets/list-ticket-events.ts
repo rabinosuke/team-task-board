@@ -41,7 +41,7 @@ export async function listTicketEvents(
       eq(tickets.id, ticketId),
       // 承認済みでも、申請・差し戻し・再提出の経緯は通常の詳細に出さない。
       or(
-        inArray(ticketEvents.eventType, ["edited", "attachment_added", "attachment_deleted"]),
+        inArray(ticketEvents.eventType, ["edited", "attachment_added", "attachment_deleted", "archived", "unarchived"]),
         eq(ticketEvents.eventType, "status_changed"),
         inArray(ticketEvents.eventType, ASSIGNMENT_EVENTS),
         and(eq(tickets.approvalStatus, "not_required"), eq(ticketEvents.eventType, "created")),
@@ -55,6 +55,7 @@ export async function listTicketEvents(
     if (!isTicketEventType(eventType)) throw new Error("公開対象外の操作です。");
     const common = { actorName, occurredAt: occurredAt.toISOString() };
     if (eventType === "created" || eventType === "approved" ||
+        eventType === "archived" || eventType === "unarchived" ||
         eventType === "attachment_added" || eventType === "attachment_deleted") {
       return { eventType, ...common };
     }

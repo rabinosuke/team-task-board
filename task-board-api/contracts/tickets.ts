@@ -153,10 +153,30 @@ export type CompletedTicket = TicketSummary & {
   archivedAt: string | null;
 };
 
-export type CompletedTicketsResponse = {
-  team: TeamSummary & { viewerEmployeeId: string };
-  tickets: CompletedTicket[];
+export type ArchivedTicket = TicketSummary & {
+  ticketNo: number;
+  archivedAt: string;
 };
+
+type TicketListResponse<T> = {
+  team: TeamSummary & { viewerEmployeeId: string };
+  tickets: T[];
+};
+
+export type CompletedTicketsResponse = TicketListResponse<CompletedTicket>;
+export type ArchivedTicketsResponse = TicketListResponse<ArchivedTicket>;
+
+// 解除時は詳細を開いた時点のアーカイブ日時と照合する。
+export type ArchiveChange =
+  | { action: "archive"; expectedArchivedAt: null }
+  | { action: "restore"; expectedArchivedAt: string };
+
+export function isArchiveChange(value: unknown): value is ArchiveChange {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 2 ||
+      !("action" in value) || !("expectedArchivedAt" in value)) return false;
+  return (value.action === "archive" && value.expectedArchivedAt === null) ||
+    (value.action === "restore" && isIsoDateTime(value.expectedArchivedAt));
+}
 
 // 画面を開いた時点の担当者も必須。null は未割当を表す。
 export type AssignmentChange = {
@@ -220,7 +240,7 @@ export type TicketEvent = {
   actorName: string | null;
   occurredAt: string;
 } & (
-  | { eventType: "created" | "approved" | "attachment_added" | "attachment_deleted" }
+  | { eventType: "created" | "approved" | "attachment_added" | "attachment_deleted" | "archived" | "unarchived" }
   | { eventType: "edited"; fields: EditField[] }
   | { eventType: "status_changed"; beforeWorkStatus: WorkStatus; afterWorkStatus: WorkStatus }
   | {
@@ -233,6 +253,7 @@ export type TicketEvent = {
 export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
   return value === "created" || value === "approved" || value === "edited" ||
     value === "attachment_added" || value === "attachment_deleted" ||
+    value === "archived" || value === "unarchived" ||
     value === "status_changed" || ASSIGNMENT_EVENTS.some((type) => type === value);
 }
 
@@ -250,6 +271,7 @@ function isTicketEvent(value: unknown): value is TicketEvent {
     !("actorName" in value) || !isStringOrNull(value.actorName)) return false;
 
   if (value.eventType === "created" || value.eventType === "approved" ||
+      value.eventType === "archived" || value.eventType === "unarchived" ||
       value.eventType === "attachment_added" || value.eventType === "attachment_deleted") {
     return Object.keys(value).length === 3;
   }
@@ -287,6 +309,7 @@ export type TicketDetail = TicketBase & {
   attachments: TicketAttachment[];
 
   canEdit: boolean;
+  canArchive: boolean;
   assignment: TicketAssignment;
 
   // 閲覧可能な変更履歴。該当する記録がなければ空配列。
@@ -298,7 +321,7 @@ export type TicketDetailResponse = {
   ticket: TicketDetail;
 };
 
-// カード、完了済み一覧と詳細の共通項目。
+// カード、完了済み一覧、アーカイブ一覧と詳細の共通項目。
 function isTicketSummary(value: unknown): value is TicketSummary {
   if (value === null || typeof value !== "object") return false;
 
@@ -317,25 +340,44 @@ function isTicketBase(value: unknown): value is TicketBase {
     "canChangeStatus" in value && typeof value.canChangeStatus === "boolean";
 }
 
+function isNumberedTicket(value: unknown): value is TicketSummary & { ticketNo: number } {
+  return isTicketSummary(value) && "ticketNo" in value && typeof value.ticketNo === "number" &&
+    Number.isSafeInteger(value.ticketNo) && value.ticketNo > 0;
+}
+
+function isArchivedTicket(value: unknown): value is ArchivedTicket {
+  return isNumberedTicket(value) && !("completedAt" in value) &&
+    "archivedAt" in value && isIsoDateTime(value.archivedAt);
+}
+
 function isCompletedTicket(value: unknown): value is CompletedTicket {
-  return isTicketSummary(value) && value.workStatus === "done" &&
-    "ticketNo" in value && typeof value.ticketNo === "number" &&
-    Number.isSafeInteger(value.ticketNo) && value.ticketNo > 0 &&
+  return isNumberedTicket(value) && value.workStatus === "done" &&
     "completedAt" in value && isIsoDateTime(value.completedAt) &&
     "archivedAt" in value && (value.archivedAt === null || isIsoDateTime(value.archivedAt));
 }
 
-export function readCompletedTickets(body: unknown): CompletedTicketsResponse {
+function readTicketList<T extends TicketSummary>(
+  body: unknown,
+  isEntry: (value: unknown) => value is T,
+): TicketListResponse<T> {
   const team = readTeam(body);
   if (
     !("viewerEmployeeId" in team) || !isUuid(team.viewerEmployeeId) ||
     !body || typeof body !== "object" || !("tickets" in body) ||
-    !Array.isArray(body.tickets) || !body.tickets.every(isCompletedTicket) ||
+    !Array.isArray(body.tickets) || !body.tickets.every(isEntry) ||
     new Set(body.tickets.map((ticket) => ticket.id)).size !== body.tickets.length
   ) {
-    throw new Error("完了済みチケット一覧の応答形式が正しくありません");
+    throw new Error("チケット一覧の応答形式が正しくありません");
   }
   return { team: { ...team, viewerEmployeeId: team.viewerEmployeeId }, tickets: body.tickets };
+}
+
+export function readCompletedTickets(body: unknown): CompletedTicketsResponse {
+  return readTicketList(body, isCompletedTicket);
+}
+
+export function readArchivedTickets(body: unknown): ArchivedTicketsResponse {
+  return readTicketList(body, isArchivedTicket);
 }
 
 export function isWorkStatus(value: unknown): value is WorkStatus {
@@ -391,14 +433,17 @@ function isTicketDetail(
 
     "attachments" in value && isTicketAttachmentList(value.attachments) &&
     "canEdit" in value && typeof value.canEdit === "boolean" &&
+    "canArchive" in value && typeof value.canArchive === "boolean" &&
     "assignment" in value && isAssignment(value.assignment, value.assigneeEmployeeId) &&
     "events" in value && Array.isArray(value.events) && value.events.every(isTicketEvent) &&
 
-    // アーカイブ日時がnullまたは文字列であることを確認する。
+    // アーカイブ中に解除以外の更新権限を含む応答は受け付けない。
     "archivedAt" in value &&
     (
       value.archivedAt === null ||
-      (typeof value.archivedAt === "string" && !value.canEdit && !value.canChangeStatus &&
+      (isIsoDateTime(value.archivedAt) && !value.canEdit && !value.canChangeStatus &&
+        !value.assignment.canClaim && !value.assignment.canAssign &&
+        !value.assignment.canReassign && !value.assignment.canUnassign &&
         !value.attachments.some((file) => file.canDelete))
     )
   );

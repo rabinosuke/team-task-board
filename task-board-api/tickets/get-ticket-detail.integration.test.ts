@@ -49,6 +49,7 @@ dbTest("選んだ1件の説明・期限・担当者名を返し、未割当で�
     attachments: [],
     canChangeStatus: false,
     canEdit: false,
+    canArchive: false,
     assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
     events: [],
   });

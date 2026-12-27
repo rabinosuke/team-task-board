@@ -8,6 +8,8 @@ const fieldLabels = {
 const actions = {
   status_changed: "ステータスを変更しました",
   edited: "チケットを編集しました",
+  archived: "チケットをアーカイブしました",
+  unarchived: "アーカイブを解除しました",
   attachment_added: "添付資料を追加しました",
   attachment_deleted: "添付資料を削除しました",
   created: "チケットを起票しました",
@@ -46,6 +48,8 @@ export default function TicketHistory({ events, statusLabels }: {
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d={event.eventType === "approved" ? "m5 12 4 4L19 6"
+                    : event.eventType === "archived" ? "M3 4h18v5H3zM5 9v11h14V9M10 13h4"
+                    : event.eventType === "unarchived" ? "M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-2"
                     : event.eventType === "edited" ? "M4 16 16 4l4 4L8 20H4v-4ZM14 6l4 4"
                     : event.eventType === "attachment_deleted" ? "M5 12h14"
                     : event.eventType === "created" || event.eventType === "attachment_added" ? "M12 5v14M5 12h14" : "M4 12h16m-6-6 6 6-6 6"} />

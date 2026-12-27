@@ -6,24 +6,26 @@ import TicketAssignmentControls from "./ticket-assignment";
 import TicketEditForm from "./ticket-edit-form";
 import TicketStatus from "./ticket-status";
 import {
-  fetchTicketDetail, sendAssignmentChange, sendAttachmentChange, sendStatusChange, sendTicketEdit,
+  fetchTicketDetail, sendArchiveChange, sendAssignmentChange, sendAttachmentChange, sendStatusChange, sendTicketEdit,
   type AttachmentChange,
 } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
 import TicketHistory from "./ticket-history";
+import TicketTime from "./ticket-time";
 
 type TicketDetailPanelProps = {
   teamId: string;
   ticketId: string | null;
   viewerEmployeeId: string;
-  source?: "board" | "completed";
+  source?: "board" | "completed" | "archived";
   filter: AssigneeFilter;
   statusLabels: Record<string, string>;
   onClose: () => void;
 };
 
 type Change =
+  | { type: "archive" }
   | { type: "attachment"; change: AttachmentChange }
   | { type: "edit"; changes: TicketContent }
   | { type: "status"; next: WorkStatus }
@@ -32,6 +34,8 @@ type Change =
 function submitChange(teamId: string, ticket: TicketDetail, change: Change) {
   const { id, title, description, dueDate, assigneeEmployeeId } = ticket;
   switch (change.type) {
+    case "archive":
+      return sendArchiveChange(teamId, id, ticket.archivedAt);
     case "attachment":
       return sendAttachmentChange(teamId, id, change.change);
     case "status":
@@ -88,8 +92,11 @@ export default function TicketDetailPanel({
 
         if (result.ok) {
           setDetail({ status: "success", ticket: result.ticket });
-          // 一覧表示後にほかの人が再開していたら、古い行も取り除く。
-          if (source === "completed" && result.ticket.workStatus !== "done") router.refresh();
+          // 別の人の操作で一覧の対象外になった場合も、詳細は閉じずに行を更新する。
+          const { archivedAt, workStatus } = result.ticket;
+          if ((source === "board" && archivedAt !== null) ||
+              (source === "archived" && archivedAt === null) ||
+              (source === "completed" && workStatus !== "done")) router.refresh();
         } else if (result.status === 401) {
           dialog.close();
           router.replace("/login");
@@ -166,6 +173,7 @@ export default function TicketDetailPanel({
         if (result.status === 400 || result.status === 403) {
           setEditing(false);
           const messages = {
+            archive: "アーカイブ操作ができませんでした。最新の権限を確認してください。",
             edit: "編集する権限がありません。最新の内容を表示しています。",
             status: "ステータスを変更できません。最新の権限と担当者を確認してください。",
             assignment: "変更できませんでした。権限と候補を再確認してください。",
@@ -184,6 +192,20 @@ export default function TicketDetailPanel({
       setDetail({ status: "success", ticket });
       // 表示方法・絞り込みと詳細パネルを維持して、開いている一覧の件数と行を更新する。
       router.refresh();
+      if (change.type === "archive") {
+        const conflict = result.status === 409;
+        const archived = ticket.archivedAt !== null;
+        setNotice({
+          error: conflict,
+          text: conflict
+            ? `アーカイブ状態が変更されました。現在は${archived ? "アーカイブ済み" : "解除済み"}です。`
+            : archived ? "アーカイブしました。アーカイブ一覧で確認できます。"
+              : ticket.workStatus === "done"
+                ? "アーカイブを解除しました。完了済み一覧で確認できます。"
+                : `アーカイブを解除しました。現在は「${statusLabels[ticket.workStatus]}」です。`,
+        });
+        return;
+      }
       if (change.type === "edit") {
         if (result.status === 409) {
           setNotice({
@@ -290,6 +312,20 @@ export default function TicketDetailPanel({
                   {statusLabels[detail.ticket.workStatus]}
                 </span>
               )}
+              {detail.ticket.canArchive && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => save({ type: "archive" })}
+                  className="ml-auto flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium enabled:hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:enabled:hover:bg-slate-800"
+                >
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={detail.ticket.archivedAt ? "M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-2" : "M3 4h18v5H3zM5 9v11h14V9M10 13h4"} />
+                  </svg>
+                  {detail.ticket.archivedAt ? "アーカイブを解除する" : "アーカイブする"}
+                </button>
+              )}
               {detail.ticket.canEdit && (
                 <button
                   type="button"
@@ -298,7 +334,7 @@ export default function TicketDetailPanel({
                     setNotice(null);
                     setEditing(true);
                   }}
-                  className="ml-auto flex items-center gap-1.5 rounded-md border border-sky-700 px-3 py-1.5 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-400 dark:text-sky-300 dark:hover:bg-sky-950"
+                  className="flex items-center gap-1.5 rounded-md border border-sky-700 px-3 py-1.5 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-400 dark:text-sky-300 dark:hover:bg-sky-950"
                 >
                   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
@@ -317,8 +353,9 @@ export default function TicketDetailPanel({
 
             {/* アーカイブは作業ステータスと別に表示する。 */}
             {detail.ticket.archivedAt !== null && (
-              <p className="rounded bg-slate-100 p-3 text-sm text-slate-800">
-                アーカイブ済み
+              <p className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 p-3 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                <span className="font-semibold">アーカイブ済み</span>
+                <TicketTime value={detail.ticket.archivedAt} />
               </p>
             )}
 
@@ -372,7 +409,7 @@ export default function TicketDetailPanel({
             </section>
 
             <TicketAttachments
-              key={detail.ticket.id}
+              key={`${detail.ticket.id}-${detail.ticket.archivedAt}`}
               teamId={teamId}
               ticketId={detail.ticket.id}
               attachments={detail.ticket.attachments}

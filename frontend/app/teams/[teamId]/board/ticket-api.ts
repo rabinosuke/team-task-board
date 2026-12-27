@@ -1,5 +1,5 @@
 import {
-  readCreatedTicket, readTicketDetail, type AssignmentChange, type StatusChange,
+  readCreatedTicket, readTicketDetail, type ArchiveChange, type AssignmentChange, type StatusChange,
   type TicketDetail, type TicketEdit, type WorkStatus,
 } from "@team-task-board/board-contracts/tickets";
 
@@ -99,7 +99,18 @@ export function sendStatusChange(
   return patchTicket(`${ticketUrl(teamId, ticket.id)}/status`, ticket.id, change);
 }
 
-async function patchTicket(url: string, ticketId: string, change: AssignmentChange | TicketEdit | StatusChange) {
+export function sendArchiveChange(teamId: string, ticketId: string, archivedAt: string | null) {
+  const change: ArchiveChange = archivedAt === null
+    ? { action: "archive", expectedArchivedAt: null }
+    : { action: "restore", expectedArchivedAt: archivedAt };
+  return patchTicket(`${ticketUrl(teamId, ticketId)}/archive`, ticketId, change);
+}
+
+async function patchTicket(
+  url: string,
+  ticketId: string,
+  change: ArchiveChange | AssignmentChange | TicketEdit | StatusChange,
+) {
   const response = await fetch(url, {
     method: "PATCH",
     // 応答が途切れても、パネルの操作を再開できるようにする。

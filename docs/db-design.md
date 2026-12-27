@@ -24,11 +24,11 @@
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番用の `last_ticket_no` 列だけ更新 |
 | 所属・チーム作成権限・メンバー個別権限 | なし | 検索 |
-| チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`work_status`・`completed_at`・`updated_at` だけ更新 |
+| チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`work_status`・`completed_at`・`archived_at`・`updated_at` だけ更新 |
 | チケット履歴 | なし | 登録、[変更履歴の表示に使う7列](#履歴の公開範囲)だけ検索 |
 | 添付資料 | なし | 登録、クリップ・添付一覧・ダウンロードで使う8列の検索、削除日時だけ更新 |
 
-[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) では `ticket_attachments.deleted_at` の更新だけを追加した。
+[0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票時の権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べる列を追加した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) では、既存の `ticket_id`・`deleted_at` に加え、一覧で使う `id`・`file_name`・`size_bytes`・`uploaded_by_employee_id`・`uploaded_at` とダウンロードで使う `storage_key` の参照を許可した。対象は[権限テスト](../platform-api/db/api-permissions.integration.test.ts)で確認する。履歴は [0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で5列の参照を許可し、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で担当変更に必要な更新2列と履歴の参照2列を追加した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) で `title`・`description`・`due_on` の更新を許可した。[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で `work_status`・`completed_at` の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) では `ticket_attachments.deleted_at` の更新だけを追加した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) では `tickets.archived_at` の更新だけを追加した。
 
 [0007](../platform-api/drizzle/0007_retire_platform_teams.sql) 適用後はチーム一覧・詳細・ボードをすべてボードAPIから取得する。新機能に必要な操作は実装時に追加する。テストDBだけに用意する `test_setup` はデータ準備と後片付けを担当する。
 
@@ -249,7 +249,9 @@ erDiagram
 - ボードへの表示は「承認不要」か「承認済み」で、アーカイブされていないチケットが対象。完了後14日が経過した時点でボードから外す。
 - [完了済み一覧](../task-board-api/tickets/list-completed-tickets.ts)では同じ所属と承認状態を確認し、`work_status = 'done'` を条件とする。期間や `archived_at` では絞り込まず、`completed_at DESC, ticket_no DESC` で取得する。
 - [通常表示と担当者別表示](basic-design.md#通常表示と担当者別表示)は同じ検索結果を使う。列は `work_status`、行は `assignee_employee_id` で決まり、担当者IDが `NULL` のときだけ未割当となる。氏名が取得できない場合も担当者IDを保つ。行のためのテーブルやステータスは追加しない。
-- アーカイブでは作業フェーズを保持し、日時を設定する。解除時は日時を空欄にし、元のフェーズと完了日時に応じて表示する。
+- [アーカイブと解除](../task-board-api/tickets/change-ticket-archive.ts)はチケットを行ロックし、現役の所属・公開条件・権限と画面が取得した `archived_at` を確認する。アーカイブ時に日時を設定し、解除時に `NULL` に戻す。担当者・作業フェーズ・完了日時を保持する。
+- `updated_at` の更新と `ticket_events` への操作（`archived`・`unarchived`）・操作した社員・日時の記録を同じトランザクションで行う。競合した操作の履歴は残さない。
+- [アーカイブ一覧と完了済み一覧](../task-board-api/tickets/list-ticket-summaries.ts)は所属・公開条件を共用する。アーカイブ一覧は `archived_at IS NOT NULL` の行を `archived_at DESC, ticket_no DESC` の順で取得する。
 
 #### 担当者名の参照
 

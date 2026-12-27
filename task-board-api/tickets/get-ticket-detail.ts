@@ -88,6 +88,7 @@ export async function getTicketDetail(
     archivedAt: ticket.archivedAt?.toISOString() ?? null,
     attachments,
     canEdit,
+    canArchive: permissions.canArchive,
     assignment: { ...assignment, options },
     events,
   };

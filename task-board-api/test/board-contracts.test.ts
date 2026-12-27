@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
 import {
+  isArchiveChange,
+  readArchivedTickets,
   isAssignmentChange,
   isStatusChange,
   readBoard,
@@ -253,9 +255,42 @@ const detail: TicketDetail = {
   attachments: [],
   canChangeStatus: false,
   canEdit: false,
+  canArchive: false,
   assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [],
 };
+
+test("アーカイブ・解除は対象の状態と操作を照合し、クライアントの権限指定を拒否する", () => {
+  const date = "2026-12-25T02:00:00.000Z";
+  expect(isArchiveChange({ action: "archive", expectedArchivedAt: null })).toBe(true);
+  expect(isArchiveChange({ action: "restore", expectedArchivedAt: date })).toBe(true);
+  for (const invalid of [
+    null, { action: "archive" }, { action: "archive", expectedArchivedAt: date },
+    { action: "restore", expectedArchivedAt: null }, { action: "restore", expectedArchivedAt: "invalid" },
+    { action: "archive", expectedArchivedAt: null, canArchive: true },
+  ]) expect(isArchiveChange(invalid)).toBe(false);
+  for (const invalid of [
+    { canArchive: undefined }, { canArchive: "true" }, { archivedAt: "invalid" },
+    { archivedAt: date, assignment: { ...detail.assignment, canClaim: true } },
+  ]) expect(() => readTicketDetail({ ticket: { ...detail, ...invalid } })).toThrow();
+});
+
+test("アーカイブ一覧は全ステータスと0件に対応し、不正な日時・重複・未アーカイブを拒否する", () => {
+  const ticket = {
+    id: randomUUID(), ticketNo: 9, workStatus: "todo", title: "旧版",
+    archivedAt: "2026-12-25T02:00:00.000Z", assigneeEmployeeId: null, assigneeName: null, dueDate: null,
+  };
+  const read = (tickets: unknown) => readArchivedTickets({ team: { ...team, viewerEmployeeId }, tickets });
+  expect(read([]).tickets).toEqual([]);
+  for (const workStatus of ["todo", "in_progress", "done"]) {
+    expect(read([{ ...ticket, workStatus }]).tickets[0].workStatus).toBe(workStatus);
+  }
+  for (const invalid of [{ archivedAt: null }, { archivedAt: "invalid" }, { completedAt: null }, { ticketNo: -1 }, { workStatus: null }]) {
+    expect(() => read([{ ...ticket, ...invalid }])).toThrow();
+  }
+  expect(() => read([ticket, ticket])).toThrow();
+  expect(() => readArchivedTickets({ team, tickets: [] })).toThrow();
+});
 
 test("詳細は未割当・説明なしでも取得でき、説明の改行も保持する", () => {
   expect(readTicketDetail({ ticket: detail })).toEqual(detail);
@@ -288,7 +323,7 @@ test("変更履歴は直接起票と承認を受け取り、非公開の履歴�
   const event = { eventType: "created", actorName: "起票者", occurredAt: "2026-12-27T04:00:00.000Z" };
   const read = (events: unknown) => readTicketDetail({ ticket: { ...detail, events } });
   expect(read([event]).events).toEqual([event]);
-  for (const eventType of ["attachment_added", "attachment_deleted"]) {
+  for (const eventType of ["attachment_added", "attachment_deleted", "archived", "unarchived"]) {
     expect(read([{ ...event, eventType }]).events).toHaveLength(1);
     expect(() => read([{ ...event, eventType, storageKey: randomUUID() }])).toThrow();
   }

@@ -58,6 +58,7 @@ const ticket = {
   attachments: [],
   canChangeStatus: false,
   canEdit: false,
+  canArchive: false,
   assignment: { canClaim: false, canAssign: false, canReassign: false, canUnassign: false, options: [] },
   events: [{ eventType: "approved", actorName: "承認担当", occurredAt: "2026-11-01T00:00:00.000Z" }],
 } satisfies TicketDetail;

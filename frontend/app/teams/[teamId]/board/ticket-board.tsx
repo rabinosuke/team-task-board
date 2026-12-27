@@ -150,6 +150,17 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
           >
             完了済みをすべて見る
           </Link>
+          <Link
+            href={`/teams/${team.teamId}/archived`}
+            prefetch={false}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4" />
+            </svg>
+            アーカイブ一覧
+          </Link>
           {ticketPermissions.mode !== "forbidden" && (
             <TicketForm
               teamId={team.teamId}
