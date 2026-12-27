@@ -29,6 +29,7 @@
 | --- | --- |
 | [teams.ts](../task-board-api/contracts/teams.ts) | チームID・名前・役割の区分と、一覧・詳細・一覧画面の権限の形式 |
 | [tickets.ts](../task-board-api/contracts/tickets.ts) | 作業フェーズ、起票権限・担当者候補、カード・列・ボード・完了済み一覧・アーカイブ一覧・起票結果・チケット詳細の応答形式。列の重複や申請状態と作業フェーズの不一致を検出する |
+| [requests.ts](../task-board-api/contracts/requests.ts) | 起票申請の状態、申請者・承認者の操作、一覧と詳細・申請履歴の応答検査 |
 | [attachments.ts](../task-board-api/contracts/attachments.ts) | 添付の件数・容量・対応形式、ファイル選択欄の拡張子、ファイル名と詳細の添付一覧の検査 |
 
 セッション照合は共通基盤、所属・操作権限の判定と担当者名の取得はボードAPI、エラー時の画面遷移とカードの表示はフロントが担当する。形式が正しいIDでも所属確認は省略しない。TypeScriptの共通設定は [tsconfig.base.json](../tsconfig.base.json) に、各アプリの対象ファイルと相対パスは各アプリの設定に置く。
@@ -39,7 +40,7 @@
 | --- | --- | --- |
 | 共通基盤でセッションを発行・照合する | [session-token.ts](../platform-api/platform/auth/session-token.ts) | 乱数の生成、Cookieの文字種・長さの検査、照合用ハッシュの計算。期限と失効はDB照合時に確認する |
 | ボードAPIで一覧・詳細・ボードを読む | [withEmployeeSession](../task-board-api/platform/with-employee-session.ts) | 社員セッションを照合する。未認証は401、取得障害は503。成功・失敗とも応答をキャッシュしない |
-| チームを指定して詳細・ボード・完了済み一覧・アーカイブ一覧を読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | 上記の本人確認後にチームIDの形式と現在の所属を確認し、閲覧可能な場合だけ検索処理を呼ぶ |
+| チームを指定して詳細・ボード・完了済み一覧・アーカイブ一覧・起票申請を読む | [withTeamAccess](../task-board-api/teams/with-team-access.ts) | 上記の本人確認後にチームIDの形式と現在の所属を確認し、閲覧可能な場合だけ検索処理を呼ぶ |
 | チーム・チケットのSQLを組み立てる | [activeMembershipCondition](../task-board-api/teams/active-membership.ts) | 会社IDと社員IDが一致し、脱退日時が空であること。チーム検索のWHEREとチケット検索のJOINの両方で使う |
 | 通常のチケットを検索する | [ticketQueryConditions](../task-board-api/tickets/ticket-query-conditions.ts) | 現在の所属、担当者の会社と社員ID、指定チームと承認状態を一覧・詳細で共有する |
 | 起票方法と担当者の指定可否を調べる | [getTicketPermissions](../task-board-api/teams/get-ticket-permissions.ts) | ボード表示、起票受付、チーム行をロックした後の再確認で同じルールを適用する |
@@ -71,9 +72,14 @@
 | 公開後の添付資料を追加 | `POST /api/teams/{teamId}/tickets/{ticketId}/attachments` | [追加API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/route.ts)。成功時は `200`、保存時に合計5件を超える場合は `409`。どちらも最新の `{ ticket }` を返す |
 | 添付資料を1件削除 | `DELETE /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [削除API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。削除日時を記録し、`200` と最新の `{ ticket }` を返す |
 | 添付資料を1件ダウンロード | `GET /api/teams/{teamId}/tickets/{ticketId}/attachments/{attachmentId}` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)。チケットの閲覧条件と添付を照合してファイル本体を返す |
+| 起票申請の一覧 | `GET /api/teams/{teamId}/requests` | [一覧API](../task-board-api/app/api/teams/%5BteamId%5D/requests/route.ts)が `{ team, canReview, requests }` を返す。本人の申請と、現在の承認権限で閲覧できる申請が対象 |
+| 申請詳細と申請履歴 | `GET /api/teams/{teamId}/requests/{ticketId}` | [申請詳細API](../task-board-api/app/api/teams/%5BteamId%5D/requests/%5BticketId%5D/route.ts)が `{ request }` を返す。閲覧対象外は `404` |
+| 承認・差し戻し・取り下げ・却下 | `PATCH /api/teams/{teamId}/requests/{ticketId}` | [申請操作](../task-board-api/requests/request-route.ts)。`action` は `approve`・`return`・`withdraw`・`reject`。保存成功は `200`、競合は `409` と最新の `{ request }` |
+| 修正・再提出 | `POST /api/teams/{teamId}/requests/{ticketId}/resubmit` | [再提出API](../task-board-api/app/api/teams/%5BteamId%5D/requests/%5BticketId%5D/resubmit/route.ts)。本文、削除する添付ID、新しい添付をまとめて受け付ける。応答は申請操作と同じ |
+| 申請の添付取得 | `GET /api/teams/{teamId}/requests/{ticketId}/attachments/{attachmentId}` | [ダウンロードAPI](../task-board-api/app/api/teams/%5BteamId%5D/requests/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)が閲覧権限と有効な添付を確認する |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
-ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード・完了済み一覧・アーカイブ一覧をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
+ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード・完了済み一覧・アーカイブ一覧・起票申請一覧をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
 
 ### 社員セッションの照合
 
@@ -388,7 +394,7 @@
 - ステータス変更は `beforeWorkStatus` と `afterWorkStatus` に対応する列名を使い、「未着手 → 作業中」のように表示する。
 - 公開後の編集履歴は、操作した人・日時と変更した項目名を表示する。編集前の本文や申請中の修正内容は返さない。
 - 承認の記録から返すのは承認した人・日時・操作種別だけとする。申請履歴の件数や理由、承認前の値、DBの変更前後のJSON全体は返さない。APIで返す項目を選び、[共通の応答チェック](../task-board-api/contracts/tickets.ts)でも操作ごとに検査する。
-- 申請一覧・申請詳細（実装予定）では、ボードAPIが会社・チーム・現在の所属を確認し、申請者本人または現在の承認権限者が閲覧できる申請だけを返す。URLで直接開く場合や申請中の添付を取得する場合にも再確認する。未認証は401、認証後に閲覧対象外の申請を指定した場合は該当なしと同じ404とする。再取得で閲覧できなくなった場合は前の表示を消す。
+- [申請一覧・申請詳細](../task-board-api/requests/read-requests.ts)では、ボードAPIが会社・チーム・現在の所属を確認し、申請者本人または現在の承認権限者が閲覧できる申請だけを返す。URLで直接開く場合や申請中の添付を取得する場合にも再確認する。未認証は401、認証後に閲覧対象外の申請を指定した場合は該当なしと同じ404とする。再取得で閲覧できなくなった場合は前の表示を消す。
 
 ### アーカイブ
 
@@ -428,6 +434,9 @@
 
 ## 起票申請画面
 
+- ボードの「起票申請」から[一覧画面](../frontend/app/teams/%5BteamId%5D/requests/page.tsx)（`/teams/{teamId}/requests`）を開く。「新規起票（承認が必要）」からは申請を新規作成する。
+- [一覧](../frontend/app/teams/%5BteamId%5D/requests/request-list.tsx)は承認権限者なら「承認待ち」、それ以外は「自分の申請」を最初に開く。初回の申請日時が新しい順、同時刻は番号の大きい順に表示する。別の人の操作は「一覧を更新」で確認できる。
+- [申請詳細](../frontend/app/teams/%5BteamId%5D/requests/request-panel.tsx)を開くと、操作できる範囲を再確認する。保存時は取得した `version` を送る。差し戻しと再提出を経て同じ状態に戻っても、取得時から更新があれば最新の内容を表示し、自動再送しない。
 - 全メンバーに「自分の申請」を表示する。現在の承認権限者には「承認待ち」と「申請履歴」も表示する。各タブで申請を選ぶと同じ申請詳細を開く。
 
 ### 自分の申請
@@ -452,6 +461,7 @@
 
 - 承認権限を持つ人が、チームに所属している人の申請詳細で「差し戻す」を選ぶと、理由の入力欄を表示する。理由を入力して実行すると、申請は「差し戻し」になる。
 - 申請者が自分の申請詳細を開くと、差し戻し理由と前回の入力内容を確認できる。同じ申請の内容を修正し、「再提出する」を押す。
+- [再提出フォーム](../frontend/app/teams/%5BteamId%5D/requests/request-actions.tsx)は起票と共通の入力欄を使う。添付は残すものと削除するものを選び、差し替え用の新規ファイルを追加できる。有効な添付は合計5件まで、1件10MBまで。旧ファイルは一覧・ダウンロードの対象から外す。
 - 再提出すると、同じ申請を「承認待ち」に戻し、承認待ちの一覧に再表示する。
 
 ### チームから外れた人の申請の却下

@@ -106,8 +106,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     expect(result.rows).toEqual([{ attname: "deleted_at", can_delete: false }]);
   });
 
-  test("ボードAPIは履歴の基本5列と変更前後の値だけを読める", async () => {
-    // 差し戻し理由の読み取りは引き続き禁止する。
+  test("ボードAPIは申請履歴の理由と変更前後の値を含む8列を読める", async () => {
     const result = await getDb().$client.query(`
       SELECT attname
       FROM pg_attribute
@@ -118,11 +117,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     `);
 
     expect(result.rows.map((row) => row.attname)).toEqual([
-      "actor_employee_id", "after_values", "before_values", "event_type", "id", "occurred_at", "ticket_id",
+      "actor_employee_id", "after_values", "before_values", "event_type", "id", "occurred_at", "reason", "ticket_id",
     ]);
   });
 
-  test("ボードAPIで更新できるチケットの列は担当者・タイトル・説明・期限・作業フェーズ・完了日時・アーカイブ日時・更新日時だけ", async () => {
+  test("ボードAPIで更新できるチケットの列は申請状態・担当者・タイトル・説明・期限・作業フェーズ・完了日時・アーカイブ日時・更新日時だけ", async () => {
     const result = await getDb().$client.query(`
       SELECT attname
       FROM pg_attribute
@@ -132,7 +131,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       ORDER BY attname
     `);
     expect(result.rows.map((row) => row.attname)).toEqual([
-      "archived_at", "assignee_employee_id", "completed_at", "description", "due_on",
+      "approval_status", "archived_at", "assignee_employee_id", "completed_at", "description", "due_on",
       "title", "updated_at", "work_status",
     ]);
   });

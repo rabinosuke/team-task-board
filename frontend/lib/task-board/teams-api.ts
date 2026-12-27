@@ -1,4 +1,5 @@
 import "server-only";
+import { readRequests, type RequestsResponse } from "@team-task-board/board-contracts/requests";
 import { readTeams, type TeamListResponse } from "@team-task-board/board-contracts/teams";
 import {
   readArchivedTickets, readBoard, readCompletedTickets,
@@ -26,9 +27,9 @@ export async function getTeams(): Promise<TeamListResponse | null> {
 }
 
 // 同じチームの画面では、未所属などの404と一時的な取得失敗を区別する。
-async function getTeamView<T extends BoardResponse | CompletedTicketsResponse | ArchivedTicketsResponse>(
+async function getTeamView<T extends BoardResponse | CompletedTicketsResponse | ArchivedTicketsResponse | RequestsResponse>(
   teamId: string,
-  path: "board" | "tickets/completed" | "tickets/archived",
+  path: "board" | "requests" | "tickets/completed" | "tickets/archived",
   parse: (body: unknown) => T,
 ): Promise<T | "not-found" | null> {
   const response = await fetchBoardWithSession(
@@ -47,6 +48,10 @@ export function getBoard(teamId: string) {
 // 期間制限のない完了一覧は、開いたときだけ取得する。
 export function getCompletedTickets(teamId: string) {
   return getTeamView(teamId, "tickets/completed", readCompletedTickets);
+}
+
+export function getRequests(teamId: string) {
+  return getTeamView(teamId, "requests", readRequests);
 }
 
 export function getArchivedTickets(teamId: string) {

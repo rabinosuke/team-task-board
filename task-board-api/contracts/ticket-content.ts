@@ -39,7 +39,7 @@ function isText(value: unknown): value is string {
 }
 
 // 3項目をまとめて置き換える。項目の送り忘れを意図した削除として扱わない。
-function isContent(value: unknown): value is TicketContent {
+export function isContent(value: unknown): value is TicketContent {
   return !!value && typeof value === "object" && Object.keys(value).length === 3 &&
     "title" in value && isText(value.title) &&
     "description" in value && (value.description === null || isText(value.description)) &&

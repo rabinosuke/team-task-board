@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./attachments": "./attachments.ts",
+    "./requests": "./requests.ts",
     "./teams": "./teams.ts",
     "./tickets": "./tickets.ts"
   },

@@ -1,0 +1,117 @@
+import { useId, useState, type FormEvent } from "react";
+import { requestActions, type Decision, type RequestDetail } from "@team-task-board/board-contracts/requests";
+import {
+  ATTACHMENT_ACCEPT, ATTACHMENT_COUNT_ERROR, ATTACHMENT_LABELS, MAX_ATTACHMENTS, MAX_ATTACHMENT_MB, checkAttachments,
+} from "@team-task-board/board-contracts/attachments";
+import { checkTicketContent } from "@team-task-board/board-contracts/tickets";
+import TicketContentFields from "../board/ticket-content-fields";
+
+type Action = Decision["action"] | "resubmit";
+const primary = "cursor-pointer rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50";
+const danger = "cursor-pointer rounded-lg bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50";
+const secondary = "cursor-pointer rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800";
+const names: Record<Action, string> = {
+  approve: "承認する", return: "差し戻す", reject: "却下する", withdraw: "取り下げる", resubmit: "再提出する",
+};
+
+type Props = {
+  detail: RequestDetail;
+  saving: boolean;
+  save: (input: Decision | FormData, action: Action) => Promise<void>;
+};
+
+export default function RequestActions({ detail, saving, save }: Props) {
+  const formId = useId();
+  const [mode, setMode] = useState<Action | null>(null);
+  const [error, setError] = useState("");
+  const allowed = requestActions(detail, detail.canReview);
+  const { version, assigneeOptions, attachments } = detail;
+  if (!Object.values(allowed).some(Boolean)) return null;
+  const action = mode ?? (allowed.approve ? "approve" : allowed.resubmit ? "resubmit" : "withdraw");
+  const reasonRequired = action === "return" || action === "reject";
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setError("");
+    const form = new FormData(event.currentTarget);
+    if (action === "resubmit") {
+      const checked = checkTicketContent({
+        title: String(form.get("title")), description: String(form.get("description")), dueDate: String(form.get("dueDate")),
+      });
+      if (!checked.ok) return setError(checked.message);
+      const files = form.getAll("attachments").filter((file): file is File => file instanceof File && file.name !== "");
+      if (attachments.length - form.getAll("remove").length + files.length > MAX_ATTACHMENTS) {
+        return setError(ATTACHMENT_COUNT_ERROR);
+      }
+      const valid = checkAttachments(files);
+      if (!valid.ok) return setError(valid.message);
+      if (!files.length) form.delete("attachments");
+      form.set("version", version);
+      void save(form, action);
+    } else if (action === "approve") {
+      const assignee = form.get("assignee");
+      void save({ action, version, assigneeEmployeeId: assignee ? String(assignee) : null }, action);
+    } else if (action === "withdraw") {
+      void save({ action, version }, action);
+    } else {
+      const reason = String(form.get("reason") ?? "").trim();
+      if (!reason) return setError("理由を入力してください。");
+      void save({ action, version, reason }, action);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+      <fieldset disabled={saving} className="min-w-0">
+        {action === "approve" && (assigneeOptions.length ? (
+          <label className="block text-sm font-medium">承認時の担当者
+            <select name="assignee" className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-600 dark:bg-slate-900">
+              <option value="">未割当</option>
+              {assigneeOptions.map(person => <option key={person.employeeId} value={person.employeeId}>{person.fullName}</option>)}
+            </select>
+          </label>
+        ) : <p className="text-sm">承認すると未割当でボードに追加されます。</p>)}
+        {reasonRequired && (
+          <label className="block text-sm font-medium">{action === "return" ? "差し戻し" : "却下"}理由（必須）
+            <textarea name="reason" rows={3} required className="mt-2 block w-full rounded-md border border-slate-300 p-2 dark:border-slate-600" />
+          </label>
+        )}
+        {action === "withdraw" && (
+          <p className="text-sm">{mode ? "この申請を取り下げますか？ 取り下げ後は再提出できません。" : "承認待ちの間は申請を取り下げられます。"}</p>
+        )}
+        {action === "resubmit" && (
+          <>
+            <h3 className="font-semibold">内容を修正して再提出</h3>
+            <TicketContentFields formId={formId} initial={detail} />
+            {attachments.length > 0 && <p className="mt-4 text-sm">差し替える資料は削除にチェックし、新しい資料を選んでください。</p>}
+            {attachments.map(file => (
+              <label key={file.id} className="mt-2 flex items-center gap-2 text-sm wrap-anywhere">
+                <input type="checkbox" name="remove" value={file.id} />{file.fileName} を削除
+              </label>
+            ))}
+            <label className="mt-5 block text-sm font-medium">添付資料を追加
+              <input type="file" name="attachments" multiple accept={ATTACHMENT_ACCEPT}
+                className="mt-2 block w-full file:mr-2 file:rounded-md file:border file:px-3 file:py-2" />
+            </label>
+            <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">{ATTACHMENT_LABELS} ／ 1件{MAX_ATTACHMENT_MB}MBまで ／ 合計{MAX_ATTACHMENTS}件まで</p>
+          </>
+        )}
+        {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          {mode && <button type="button" className={secondary} onClick={() => { setMode(null); setError(""); }}>キャンセル</button>}
+          {action === "approve" && (
+            <button type="button" className={secondary} onClick={() => setMode(allowed.return ? "return" : "reject")}>
+              {allowed.return ? "差し戻す" : "却下する"}
+            </button>
+          )}
+          {action === "withdraw" && !mode
+            ? <button type="button" className={secondary} onClick={() => setMode("withdraw")}>取り下げる</button>
+            : <button key={action} type="submit" className={action === "withdraw" || action === "reject" ? danger : primary}>
+                {saving ? "保存中…" : action === "withdraw" ? "取り下げを確定" : names[action]}
+              </button>}
+        </div>
+      </fieldset>
+    </form>
+  );
+}

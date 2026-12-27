@@ -32,7 +32,7 @@ export const teamMemberPermissions = pgTable(
     employeeId: uuid("employee_id").notNull(),
 
     // 個別に許可された操作。
-    // create_direct：直接起票
+    // create_direct：直接起票、approve：起票申請の承認・差し戻し・却下
     // change_status：ステータス変更
     // archive：アーカイブと解除
     // edit：チケット編集と添付追加、delete_attachment：添付削除
@@ -84,7 +84,8 @@ export const ticketEvents = pgTable(
 
     // 操作の種類。
     // created：直接起票
-    // requested：起票申請
+    // requested / returned / resubmitted：起票申請・差し戻し・再提出
+    // approved / withdrawn / rejected：承認・取り下げ・却下
     // status_changed：ステータス変更
     // archived / unarchived：アーカイブと解除
     // edited：公開後のタイトル・説明・期限の編集

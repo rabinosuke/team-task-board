@@ -32,7 +32,11 @@ export async function getTicketAttachment(
     .where(and(conditions.visible, eq(tickets.id, ticketId), eq(ticketAttachments.id, attachmentId)))
     .limit(1);
 
-  if (!file) return null;
+  return file ? readAttachmentFile(file) : null;
+}
+
+// 申請用と公開用は別々の閲覧条件で取得し、ファイルの読み出しだけを共用する。
+export async function readAttachmentFile(file: { storageKey: string; fileName: string; sizeBytes: number }) {
 
   // パスには起票時に生成したUUIDだけを使用する。元のファイル名やURLは使わない。
   const root = process.env.TICKET_ATTACHMENT_DIR ?? "";

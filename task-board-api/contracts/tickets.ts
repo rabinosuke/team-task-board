@@ -35,7 +35,7 @@ export type AssigneeOption = {
 };
 
 // APIから受け取った担当者候補の形式を確認する。
-function isAssigneeOption(
+export function isAssigneeOption(
   value: unknown,
 ): value is AssigneeOption {
   return (

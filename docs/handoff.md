@@ -2,22 +2,18 @@
 
 更新日 2026-12-27
 
-**社員ログイン → 所属チーム一覧 → ボード → 直接起票・起票申請まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。詳細の添付資料欄でダウンロード・権限に応じた追加と削除ができる。
+**社員ログイン → 所属チーム一覧 → ボード → 直接起票・申請・承認まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。詳細の添付資料欄でダウンロード・権限に応じた追加と削除ができる。
 
 ## 次にやること
 
-[変更履歴](basic-design.md#変更履歴)は、直接起票・承認・[担当者の変更](basic-design.md#担当者の変更)・[タイトル・説明・期限の編集](basic-design.md#タイトル説明期限の編集)・[ステータスの変更](basic-design.md#ステータスの変更)・[添付資料の追加と削除](basic-design.md#添付資料)・[アーカイブと解除](basic-design.md#アーカイブ)まで実装済み。[公開範囲](requirements.md#チケットの変更履歴)に従い、通常の詳細には申請・差し戻し・再提出を含めない。承認操作は未実装なので、承認済みの表示には検証用の記録を使用した。
+[変更履歴](basic-design.md#変更履歴)は、直接起票・承認・[担当者の変更](basic-design.md#担当者の変更)・[タイトル・説明・期限の編集](basic-design.md#タイトル説明期限の編集)・[ステータスの変更](basic-design.md#ステータスの変更)・[添付資料の追加と削除](basic-design.md#添付資料)・[アーカイブと解除](basic-design.md#アーカイブ)まで実装済み。[公開範囲](requirements.md#チケットの変更履歴)に従い、通常の詳細には申請・差し戻し・再提出を含めない。[起票申請画面](basic-design.md#起票申請画面)では、承認・差し戻し・修正と再提出・取り下げ・脱退者の申請の却下を実装済み。
 
-1. 次の作業候補は[起票申請画面](basic-design.md#起票申請画面)。自分の申請と承認待ちの一覧、申請詳細、承認・差し戻しの流れを確認する。
-2. 実装時に、現在の承認権限の判定、申請履歴の取得、再提出時の修正前後の値の保存、承認時の `approved` の記録を追加する。
-
-### 申請履歴の実装時に確認すること
-
-- **申請の詳細**　申請者本人、リーダー、指定された承認者、一般メンバー、脱退者、他社を比較する。承認範囲の3設定、権限の付与・解除、本人の自己承認禁止、URLからの直接取得と添付の再取得も確認する。
+1. 次の作業候補は[チーム設定画面](basic-design.md#チーム設定画面)の操作ルール。現在はDBに設定した承認範囲と個別権限が一覧・申請詳細・添付・操作に反映される。
+2. 承認範囲を変更する画面では、過去の申請履歴や差し戻し理由の閲覧範囲も変わることを案内する。自己承認禁止と、担当者指定には別途割り振り権限が必要なことを維持する。
 
 ### その他の未実装項目
 
-社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、並び順の選択・保存、申請の承認・差し戻し、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
+社員管理・チーム作成の入口は権限に応じて「準備中」と表示する。チーム作成権限の付与・解除、並び順の選択・保存、公開デモの初期化は未実装。SaaS運営者画面は後で作る。
 
 ### ボードの表示方法
 
@@ -39,6 +35,8 @@
 | アーカイブ・解除と一覧 | 全メンバーが[アーカイブ一覧](../frontend/app/teams/%5BteamId%5D/archived/page.tsx)と詳細を閲覧できる。[一覧API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/archived/route.ts)はアーカイブ日時の新しい順で返す。[アーカイブと解除](../task-board-api/tickets/change-ticket-archive.ts)はリーダーと個別権限のあるメンバーのみ。アーカイブ中は担当変更・編集・ステータス変更・添付追加と削除を無効にする。解除しても完了後14日の起点は変わらない。 |
 | 一覧と詳細の閲覧条件 | [共通の検索条件](../task-board-api/tickets/ticket-query-conditions.ts)で現役メンバー・会社・チーム・承認状態を確認する。アーカイブ除外と完了後14日の制限はボード一覧だけに適用する。 |
 | 起票・申請 | [権限判定](../task-board-api/teams/get-ticket-permissions.ts) → [起票API](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts) → [入力検査](../task-board-api/tickets/validate-ticket.ts) → [登録](../task-board-api/tickets/create-ticket.ts)。保存直前にも所属と権限を確認し、直接起票と申請が画面の表示後に切り替わった場合は409で止める。 |
+| 起票申請画面 | [ボードからの入口](../frontend/app/teams/%5BteamId%5D/board/ticket-board.tsx)から[一覧と3つのタブ](../frontend/app/teams/%5BteamId%5D/requests/request-list.tsx)を開く。[申請詳細](../frontend/app/teams/%5BteamId%5D/requests/request-panel.tsx)で結果、添付、理由、再提出時の修正前後を確認できる。 |
+| 申請の閲覧と保存 | [権限](../task-board-api/requests/request-access.ts)・[取得](../task-board-api/requests/read-requests.ts)・[保存](../task-board-api/requests/change-request.ts)・[応答チェック](../task-board-api/contracts/requests.ts)。直接起票を除き、本人と現在の承認権限者のみが閲覧できる。 |
 | 添付 | [共通の入力ルール](../task-board-api/contracts/attachments.ts)で最大5件・1件10MBまでのPDF・PNG・JPEG・TXTに制限する。APIではファイルの中身も検査する。 |
 | 添付の追加・削除 | [追加・削除処理](../task-board-api/tickets/change-ticket-attachments.ts)で保存時の権限と件数を確認する。追加は編集権限、削除は添付者本人の現在の編集権限、リーダー、個別権限のいずれか。削除後もファイル本体は保持する。 |
 | 添付の閲覧 | [一覧](../frontend/app/teams/%5BteamId%5D/board/ticket-attachments.tsx)は詳細応答の添付情報を表示する。[ダウンロード](../task-board-api/tickets/get-ticket-attachment.ts)で閲覧条件を再確認してファイルを開く。 |
@@ -56,10 +54,16 @@
 
 - 別のMacでは[初回セットアップ](../README.md#初回セットアップ)から始める。更新前の環境では[更新手順](../README.md#チームapi移行前の環境を更新するとき)を確認する。既存環境で更新済みなら `docker compose up -d` で起動する。
 - [0006](../platform-api/drizzle/0006_add_team_creation_grants.sql) でチーム作成権限を専用テーブルに移し、[0007](../platform-api/drizzle/0007_retire_platform_teams.sql) で一致を確認して旧列を削除した。共通基盤からチーム・所属を読む権限と旧チームAPIは廃止済み。手動の権限付与は不要。
-- [0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票用テーブルと権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べるために `ticket_id` と `deleted_at` の参照を許可した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) で添付一覧とダウンロードに必要な6列を追加で参照できるようにした。[0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で変更履歴の基本5列、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で変更前後の2列の参照とチケットの担当者・更新日時の更新を許可した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) でタイトル・説明・期限の更新権限を追加し、[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で作業フェーズ・完了日時の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) で添付の削除日時の更新を許可した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) でチケットのアーカイブ日時の更新を許可した。実ファイルは[添付用ボリューム](../README.md#起票と添付資料)に保存する。バックアップにはDBと実ファイルの両方が必要。
+- [0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票用テーブルと権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べるために `ticket_id` と `deleted_at` の参照を許可した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) で添付一覧とダウンロードに必要な6列を追加で参照できるようにした。[0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で変更履歴の基本5列、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で変更前後の2列の参照とチケットの担当者・更新日時の更新を許可した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) でタイトル・説明・期限の更新権限を追加し、[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で作業フェーズ・完了日時の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) で添付の削除日時の更新を許可した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) でチケットのアーカイブ日時の更新を許可した。[0017](../platform-api/drizzle/0017_grant_ticket_requests.sql) で申請状態の更新と差し戻し・却下理由の参照を許可した。実ファイルは[添付用ボリューム](../README.md#起票と添付資料)に保存する。バックアップにはDBと実ファイルの両方が必要。
 - DBのデータと `.env` はGitに含まれない。新しいDBには社員やチケットが入っていない。テストDBは停止すると空になる。
 
 ## 確認結果
+
+### 2026年12月27日（起票申請画面・承認処理）
+
+- 開発用DBとテスト用DBに0017を適用し、再提出のNginxの上限を起票時に合わせた。Drizzle履歴検査、3アプリの型チェック、フロントのESLint、共通部品6件・共通基盤17件・ボードAPI 128件・フロント6件の計157件が成功。
+- [申請テスト](../task-board-api/requests/requests.integration.test.ts)で承認範囲3種、権限の付与・解除、自己承認禁止、脱退、同時更新、履歴と添付の公開範囲を確認。
+- Chromeで申請者・リーダー・承認だけできる人・一般メンバーを比較。添付を差し替えて再提出し、承認後の未着手への反映を確認。担当者の有無、取り下げ、脱退者の申請の却下、スマホ幅、通信失敗、未ログイン時と閲覧不可時も確認した。
 
 ### 2026年12月27日（アーカイブ・解除・一覧）
 

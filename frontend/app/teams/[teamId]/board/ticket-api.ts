@@ -45,8 +45,8 @@ export async function sendCreateTicketRequest(teamId: string, formData: FormData
   return { ok: true, ticket: readCreatedTicket(body) } as const;
 }
 
-function ticketUrl(teamId: string, ticketId: string) {
-  return `/api/teams/${encodeURIComponent(teamId)}/tickets/${encodeURIComponent(ticketId)}`;
+export function ticketUrl(teamId: string, ticketId: string, source: "tickets" | "requests" = "tickets") {
+  return `/api/teams/${encodeURIComponent(teamId)}/${source}/${encodeURIComponent(ticketId)}`;
 }
 
 // 取得・担当変更・編集で、添付と履歴を含む詳細と、選択したIDの一致を確認する。
@@ -155,8 +155,9 @@ export async function fetchTicketAttachment(
   ticketId: string,
   attachmentId: string,
   signal: AbortSignal,
+  source: "tickets" | "requests" = "tickets",
 ) {
-  const url = `${ticketUrl(teamId, ticketId)}/attachments/${encodeURIComponent(attachmentId)}`;
+  const url = `${ticketUrl(teamId, ticketId, source)}/attachments/${encodeURIComponent(attachmentId)}`;
   const response = await fetch(url, { cache: "no-store", signal });
   if (response.status !== 200) {
     return { ok: false, status: response.status } as const;

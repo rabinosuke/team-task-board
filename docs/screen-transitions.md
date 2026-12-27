@@ -19,6 +19,7 @@ flowchart TD
     Detail -.->|担当・進捗・添付の有無を反映| Board
     Board -->|新規起票| Form["起票フォーム（右側）"]
     Board --> Requests["起票申請"]
+    Requests -->|ボードに戻る| Board
     Board -->|完了済みをすべて見る| Finished["完了済み一覧"]
     Finished -->|ボードに戻る| Board
     Board --> Archived["アーカイブ一覧"]
@@ -38,6 +39,9 @@ flowchart TD
     Pending --> RequestDetail
     History --> RequestDetail
     RequestDetail -.->|承認後に表示条件を適用| Board
+    RequestDetail -.->|取り下げ・差し戻しの結果| Mine
+    RequestDetail -.->|再提出| Pending
+    RequestDetail -.->|承認・差し戻し・却下・取り下げ| History
 ```
 
 [添付資料の追加・削除](basic-design.md#添付資料)は詳細パネル内で確認して確定する。キャンセルしても詳細は開いたまま。保存すると添付資料と履歴を更新し、ボードでは有効な添付があるカードにクリップを表示する。

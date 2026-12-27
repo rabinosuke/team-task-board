@@ -19,15 +19,16 @@ type Props = {
   teamId: string;
   ticketId: string;
   attachments: TicketAttachment[];
-  canAdd: boolean;
   saving: boolean;
   notice: { error: boolean; text: string } | null;
   clearNotice: () => void;
-  onChange: (change: AttachmentChange) => Promise<void>;
-};
+} & (
+  | { source?: "tickets"; canAdd: boolean; onChange: (change: AttachmentChange) => Promise<void>; onUnavailable?: never }
+  | { source: "requests"; canAdd: false; onChange?: never; onUnavailable: () => void }
+);
 
 export default function TicketAttachments({
-  teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange,
+  source, teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange, onUnavailable,
 }: Props) {
   const router = useRouter();
   const request = useRef<AbortController | null>(null);
@@ -67,7 +68,7 @@ export default function TicketAttachments({
   }
 
   async function confirmChange() {
-    if (!pending || busy) return;
+    if (!pending || busy || !onChange) return;
     await onChange(pending);
     cancelChange();
   }
@@ -83,11 +84,13 @@ export default function TicketAttachments({
     setDownloading(file.id);
     setError("");
     try {
-      const result = await fetchTicketAttachment(teamId, ticketId, file.id, controller.signal);
+      const result = await fetchTicketAttachment(teamId, ticketId, file.id, controller.signal, source);
       if (controller.signal.aborted) return;
       if (!result.ok) {
         if (result.status === 401) {
           router.replace("/login");
+        } else if (onUnavailable && (result.status === 404 || result.status === 403)) {
+          onUnavailable();
         } else if (result.status === 404) {
           setError("添付資料が見つかりません。詳細を開き直してください。");
         } else {
@@ -230,7 +233,7 @@ export default function TicketAttachments({
                   </svg>
                 )}
               </button>
-              {file.canDelete && (
+              {file.canDelete && onChange && (
                 <button
                   type="button"
                   aria-label={`${file.fileName}を削除`}
