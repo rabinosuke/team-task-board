@@ -118,18 +118,121 @@ export type BoardResponse = {
   columns: BoardColumn[];
 };
 
-function isBoardTicket(value: unknown, status: WorkStatus): value is BoardTicket {
+// カードと詳細で共通の6項目。
+// 添付の有無はカードだけで使うため除外する。
+type TicketBase = Omit<BoardTicket, "hasAttachments">;
+
+// チケット詳細画面で使用するデータの型。
+export type TicketDetail = TicketBase & {
+
+  // チーム内のチケット番号。
+  ticketNo: number;
+
+  // チケットの説明。未入力の場合はnull。
+  description: string | null;
+
+  // アーカイブ日時。未アーカイブの場合はnull。
+  archivedAt: string | null;
+};
+
+// チケット詳細取得APIが返す応答全体の型。
+export type TicketDetailResponse = {
+  ticket: TicketDetail;
+};
+
+// カードと詳細で共通の6項目はすべて必須。未設定の担当者ID・担当者名・期限は null を許可する。
+function isTicketBase(value: unknown): value is TicketBase {
+  if (value === null || typeof value !== "object") return false;
+
   return (
-    value !== null && typeof value === "object" &&
     "id" in value && isUuid(value.id) &&
-    "workStatus" in value && value.workStatus === status &&
+    "workStatus" in value && isWorkStatus(value.workStatus) &&
     "title" in value && typeof value.title === "string" &&
-    "assigneeEmployeeId" in value && (value.assigneeEmployeeId === null || isUuid(value.assigneeEmployeeId)) &&
-    "assigneeName" in value && (value.assigneeName === null || typeof value.assigneeName === "string") &&
-    // 添付の有無がtrueまたはfalseで返っているか確認する。
-    "hasAttachments" in value && typeof value.hasAttachments === "boolean" &&
-    "dueDate" in value && (value.dueDate === null || typeof value.dueDate === "string")
+    "assigneeEmployeeId" in value && isUuidOrNull(value.assigneeEmployeeId) &&
+    "assigneeName" in value && isStringOrNull(value.assigneeName) &&
+    "dueDate" in value && isStringOrNull(value.dueDate)
   );
+}
+
+function isWorkStatus(value: unknown): value is WorkStatus {
+  return WORK_STATUSES.some((status) => status === value);
+}
+
+function isUuidOrNull(value: unknown): value is string | null {
+  return value === null || isUuid(value);
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+// ボードのカード情報を確認する。
+function isBoardTicket(
+  value: unknown,
+  status: WorkStatus,
+): value is BoardTicket {
+  return (
+    // 共通項目を確認する。
+    isTicketBase(value) &&
+
+    // カードの作業フェーズと表示する列が一致しているか確認する。
+    value.workStatus === status &&
+
+    // 添付資料の有無がtrueまたはfalseか確認する。
+    "hasAttachments" in value &&
+    typeof value.hasAttachments === "boolean"
+  );
+}
+
+// チケット詳細情報を確認する。
+function isTicketDetail(
+  value: unknown,
+): value is TicketDetail {
+  return (
+    // 共通項目を確認する。
+    isTicketBase(value) &&
+
+    // チケット番号が1以上の整数であることを確認する。
+    "ticketNo" in value &&
+    typeof value.ticketNo === "number" &&
+    Number.isSafeInteger(value.ticketNo) &&
+    value.ticketNo >= 1 &&
+
+    // 説明がnullまたは文字列であることを確認する。
+    "description" in value &&
+    (
+      value.description === null ||
+      typeof value.description === "string"
+    ) &&
+
+    // アーカイブ日時がnullまたは文字列であることを確認する。
+    "archivedAt" in value &&
+    (
+      value.archivedAt === null ||
+      typeof value.archivedAt === "string"
+    )
+  );
+}
+
+// 詳細取得APIから受け取った応答を確認する。
+export function readTicketDetail(
+  body: unknown,
+): TicketDetail {
+
+  // 応答全体とチケット詳細のデータ形式を確認する。
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("ticket" in body) ||
+    !isTicketDetail(body.ticket)
+  ) {
+    throw new Error(
+      "チケット詳細の応答形式が正しくありません"
+    );
+  }
+
+  // 確認が完了したチケット詳細を返す。
+  return body.ticket;
 }
 
 function isBoardColumn(value: unknown): value is BoardColumn {

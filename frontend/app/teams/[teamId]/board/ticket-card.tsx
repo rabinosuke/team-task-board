@@ -1,75 +1,50 @@
-"use client";
+import type { BoardTicket, TicketDetail } from "@team-task-board/board-contracts/tickets";
 
-import { useRef } from "react";
-import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
+type TicketCardProps = {
+  ticket: BoardTicket;
+  onOpen: (ticketId: string) => void;
+};
 
-export default function TicketCard({ ticket }: { ticket: BoardTicket }) {
-  // このカードの詳細パネルを操作する。
-  const panelRef = useRef<HTMLDialogElement>(null);
-
-  // 担当者の表示内容を決める。
+// カードと詳細で担当者・期限の表示を共用する。
+export function TicketInfo({ ticket }: { ticket: BoardTicket | TicketDetail }) {
   const assignee = ticket.assigneeEmployeeId === null
     ? "未割当"
     : ticket.assigneeName ?? "氏名未取得";
 
-  // 期限の表示内容を決める。
-  const dueDate = ticket.dueDate ? `期限：${ticket.dueDate}` : "期限なし";
-
   return (
     <>
-      {/* ボードに表示するチケットカード */}
-      <article className="relative rounded-lg bg-white p-4 shadow-sm wrap-anywhere dark:bg-slate-800">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="min-w-0 font-medium">
+      <p>担当者：{assignee}</p>
+      <p className="tabular-nums">{ticket.dueDate ? `期限：${ticket.dueDate}` : "期限なし"}</p>
+    </>
+  );
+}
 
-            {/* カード全体をクリックできるようにする。 */}
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              onClick={() => panelRef.current?.showModal()}
-              className="cursor-pointer text-left after:absolute after:inset-0"
-            >
-              {ticket.title}
-            </button>
-          </h3>
-
-          {/* 添付資料がある場合だけ表示する。 */}
-          {ticket.hasAttachments && (
-            <span role="img" aria-label="添付資料あり" className="shrink-0">
-              📎
-            </span>
-          )}
-        </div>
-
-        <div className="mt-4 space-y-1 text-sm text-slate-600 dark:text-slate-300">
-          <p>担当者：{assignee}</p>
-          <p>{dueDate}</p>
-        </div>
-      </article>
-
-      {/* ボードを残したまま、右側に詳細パネルを開く。 */}
-      <dialog
-        ref={panelRef}
-        aria-label="チケット詳細"
-        className="m-0 ml-auto h-dvh max-h-none w-full max-w-md p-6 wrap-anywhere backdrop:bg-black/40"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="text-xl font-bold">{ticket.title}</h2>
-
-          {/* 詳細パネルを閉じる。 */}
+export default function TicketCard({ ticket, onOpen }: TicketCardProps) {
+  return (
+    <article className="relative rounded-lg border border-slate-200 bg-white p-4 shadow-sm wrap-anywhere transition-colors hover:border-sky-400 focus-within:ring-2 focus-within:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-400">
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="min-w-0 font-medium">
           <button
             type="button"
-            onClick={() => panelRef.current?.close()}
-            className="shrink-0 rounded border px-3 py-2"
+            aria-haspopup="dialog"
+            data-ticket-id={ticket.id}
+            onClick={() => onOpen(ticket.id)}
+            className="cursor-pointer text-left outline-none after:absolute after:inset-0"
           >
-            閉じる
+            {ticket.title}
           </button>
-        </div>
+        </h3>
 
-        {/* チケットの基本情報 */}
-        <p className="mt-6">担当者：{assignee}</p>
-        <p>{dueDate}</p>
-      </dialog>
-    </>
+        {ticket.hasAttachments && (
+          <span role="img" aria-label="添付資料あり" className="shrink-0">
+            📎
+          </span>
+        )}
+      </div>
+
+      <div className="mt-4 space-y-2 text-sm text-slate-600 dark:text-slate-300">
+        <TicketInfo ticket={ticket} />
+      </div>
+    </article>
   );
 }

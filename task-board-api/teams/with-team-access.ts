@@ -5,15 +5,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withEmployeeSession } from "../platform/with-employee-session";
 import { findTeamForEmployee } from "./list-teams-for-employee";
 
-// チーム詳細・ボード取得時の共通処理。
+// チーム詳細・ボード・チケット詳細の取得で使う共通処理。
 export function withTeamAccess<T>(
   request: NextRequest,
   params: Promise<{ teamId: string }>,
   resourceName: string,
 
-  // データを取得できない場合はnullも返せるようにする。
+  // 所属を確認した後に実行する取得処理。
   load: (employee: CurrentEmployee, team: TeamSummary) =>
     T | null | Promise<T | null>,
+
+  // 404の場合に表示するメッセージ。
+  // 省略した場合は従来のメッセージを使う。
+  notFoundMessage = "チームが見つかりません。",
 ) {
   // ログイン中の社員を確認する。
   return withEmployeeSession(request, resourceName, async (employee) => {
@@ -26,15 +30,15 @@ export function withTeamAccess<T>(
       ? await findTeamForEmployee(employee, teamId)
       : null;
 
-    // 所属している場合だけデータ取得処理を実行する。
+    // 所属している場合だけデータを取得する。
     const result = team
       ? await load(employee, team)
       : null;
 
-    // 未所属・脱退済み・取得中に所属を失った場合。
+    // 所属を確認できない場合や取得対象がない場合。
     if (result === null) {
       return NextResponse.json(
-        { message: "チームが見つかりません。" },
+        { message: notFoundMessage },
         { status: 404 },
       );
     }

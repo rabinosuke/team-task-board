@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { readTeam, readTeams } from "@team-task-board/board-contracts/teams";
-import { readBoard, readCreatedTicket } from "@team-task-board/board-contracts/tickets";
+import {
+  readBoard,
+  readCreatedTicket,
+  readTicketDetail,
+  type TicketDetail,
+} from "@team-task-board/board-contracts/tickets";
 import { buildBoardColumns } from "../tickets/build-board-columns";
 
 const team = { teamId: randomUUID(), name: "開発チーム", role: "member" };
@@ -186,4 +191,41 @@ test("起票結果は承認不要・未着手または承認待ち・フェー�
     expect(() => readCreatedTicket({ ticket: invalid })).toThrow();
   }
   expect(() => readCreatedTicket(null)).toThrow();
+});
+
+// 詳細画面はカードの添付フラグを使わず、説明やチケット番号を受け取る。
+const detail: TicketDetail = {
+  id: randomUUID(),
+  ticketNo: 12,
+  title: "画面を確認する",
+  workStatus: "in_progress",
+  description: null,
+  assigneeEmployeeId: null,
+  assigneeName: null,
+  dueDate: null,
+  archivedAt: null,
+};
+
+test("詳細は未割当・説明なしでも取得でき、説明の改行も保持する", () => {
+  expect(readTicketDetail({ ticket: detail })).toEqual(detail);
+
+  const withDescription = { ...detail, description: "確認事項\n・担当者と期限" };
+  expect(readTicketDetail({ ticket: withDescription })).toEqual(withDescription);
+});
+
+test("詳細の項目不足や不正な番号・フェーズ・説明を拒否する", () => {
+  expect(() => readTicketDetail(null)).toThrow();
+  expect(() => readTicketDetail(detail)).toThrow();
+  for (const change of [
+    { id: "invalid" },
+    { ticketNo: 0 },
+    { ticketNo: 1.5 },
+    { workStatus: null },
+    { workStatus: "pending" },
+    { description: undefined },
+    { description: 123 },
+    { archivedAt: false },
+  ]) {
+    expect(() => readTicketDetail({ ticket: { ...detail, ...change } })).toThrow();
+  }
 });

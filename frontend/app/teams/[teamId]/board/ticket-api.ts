@@ -1,4 +1,4 @@
-import { readCreatedTicket } from "@team-task-board/board-contracts/tickets";
+import { readCreatedTicket, readTicketDetail } from "@team-task-board/board-contracts/tickets";
 
 // ボードAPIから具体的な案内が返らない場合も、状況に合うメッセージを出す。
 function errorMessage(status: number, body: unknown) {
@@ -40,4 +40,33 @@ export async function sendCreateTicketRequest(teamId: string, formData: FormData
   }
 
   return { ok: true, ticket: readCreatedTicket(body) } as const;
+}
+
+// カードを押したときに、選んだチケットを1件取得する。
+export async function fetchTicketDetail(
+  teamId: string,
+  ticketId: string,
+  signal: AbortSignal,
+) {
+  const team = encodeURIComponent(teamId);
+  const id = encodeURIComponent(ticketId);
+
+  const response = await fetch(`/api/teams/${team}/tickets/${id}`, {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+
+  // エラー時の画面表示は呼び出し元で決める。
+  if (response.status !== 200) {
+    return { ok: false, status: response.status } as const;
+  }
+
+  // ④の応答チェックを通して、選択したチケットかも確認する。
+  const ticket = readTicketDetail(await response.json());
+  if (ticket.id !== ticketId) {
+    throw new Error("チケットIDが一致しません");
+  }
+
+  return { ok: true, ticket } as const;
 }
