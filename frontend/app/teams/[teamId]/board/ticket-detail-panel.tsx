@@ -4,6 +4,7 @@ import type { TicketDetail } from "@team-task-board/board-contracts/tickets";
 import { fetchTicketDetail } from "./ticket-api";
 import { TicketInfo } from "./ticket-card";
 import TicketAttachments from "./ticket-attachments";
+import TicketHistory from "./ticket-history";
 
 type TicketDetailPanelProps = {
   teamId: string;
@@ -134,6 +135,8 @@ export default function TicketDetailPanel({
               ticketId={detail.ticket.id}
               attachments={detail.ticket.attachments}
             />
+
+            <TicketHistory events={detail.ticket.events} />
           </div>
         )}
 

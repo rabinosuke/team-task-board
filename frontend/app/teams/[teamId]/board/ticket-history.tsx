@@ -1,0 +1,51 @@
+import type { TicketEvent } from "@team-task-board/board-contracts/tickets";
+import TicketTime from "./ticket-time";
+
+const actions = {
+  created: "チケットを起票しました",
+  approved: "起票申請を承認しました",
+} satisfies Record<TicketEvent["eventType"], string>;
+
+// 通常の詳細APIが返した変更履歴だけを、操作日時の古い順に表示する。
+export default function TicketHistory({ events }: { events: TicketEvent[] }) {
+  return (
+    <section aria-label="変更履歴" className="border-t border-slate-200 pt-5 dark:border-slate-700">
+      <h3 className="flex items-center gap-2 font-semibold">
+        変更履歴
+        <span className="text-sm font-normal tabular-nums text-slate-500 dark:text-slate-400">
+          {events.length}件
+        </span>
+      </h3>
+      {events.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">変更履歴はありません。</p>
+      ) : (
+        <ol className="mt-4 space-y-4">
+          {events.map((event, index) => (
+            <li key={index} className="flex items-start gap-3">
+              <span
+                aria-hidden="true"
+                className={`grid size-8 shrink-0 place-items-center rounded-full ${event.eventType === "approved"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                  : "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300"}`}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={event.eventType === "approved" ? "m5 12 4 4L19 6" : "M12 5v14M5 12h14"} />
+                </svg>
+              </span>
+              <div className="min-w-0 wrap-anywhere">
+                <p className="text-sm leading-6">
+                  <span className="font-semibold">{event.actorName ?? "氏名未取得"}</span>
+                  が{actions[event.eventType]}
+                </p>
+                <p className="mt-0.5 text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                  <TicketTime value={event.occurredAt} />
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

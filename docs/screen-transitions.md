@@ -18,7 +18,7 @@ flowchart TD
     Board -->|カードを押すと右側に開く| Detail["チケット詳細<br/>添付資料・変更履歴"]
     Detail -.->|担当や進捗の変更を反映| Board
     Board -->|新規起票| Form["起票フォーム（右側）"]
-    Board --> Requests["起票申請<br/>自分の申請・承認待ち（承認権限あり）"]
+    Board --> Requests["起票申請"]
     Board --> Finished["完了済み一覧"]
     Board --> Archived["アーカイブ一覧"]
     Board -->|リーダー| Settings["チーム設定<br/>メンバー・操作権限"]
@@ -27,9 +27,19 @@ flowchart TD
     Archived -->|チケットを選ぶ| Detail
     Form -->|起票・申請が完了したら閉じる| Board
     Form -.->|申請で承認待ちに追加| Requests
-    Requests --> RequestDetail["申請詳細"]
+    Requests --> Mine["自分の申請"]
+    Requests -->|承認権限あり| Pending["承認待ち"]
+    Requests -->|承認権限あり| History["申請履歴<br/>承認済み・差し戻し・取り下げ済み・却下"]
+    Mine --> RequestDetail["申請詳細<br/>申請履歴・添付資料"]
+    Pending --> RequestDetail
+    History --> RequestDetail
     RequestDetail -.->|承認後に表示条件を適用| Board
 ```
+
+### 承認後に履歴を確認する経路
+
+- 作業の経緯はボード・完了済み一覧・アーカイブ一覧から[チケット詳細の変更履歴](basic-design.md#変更履歴)で確認する。申請を経た場合は承認の記録から始まる。
+- 差し戻し理由や修正前の内容は「起票申請」から[申請詳細](basic-design.md#申請履歴)で確認する。承認後も本人は「自分の申請」、承認権限者は「申請履歴」から開ける。再提出された申請は「承認待ち」に戻る。
 
 ## 会社・社員管理
 

@@ -8,12 +8,13 @@ import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 import { ticketAttachments } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
+import { listTicketEvents } from "./list-ticket-events";
 import { activeTicketAttachment, ticketFields, ticketQueryConditions } from "./ticket-query-conditions";
 
 // 担当者と添付者は別人の場合があるため、社員テーブルを別名でも使う。
 const uploader = alias(employees, "uploader");
 
-// ログイン中の社員が閲覧できるチケットと添付一覧を1回の検索で取得する。
+// ログイン中の社員が閲覧できるチケットに、添付一覧と変更履歴をまとめる。
 export async function getTicketDetail(
   employee: EmployeeIdentity,
   teamId: string,
@@ -60,10 +61,14 @@ export async function getTicketDetail(
     uploadedAt: attachment.uploadedAt.toISOString(),
   }] : []);
 
+  // 添付と履歴を同時にJOINすると、添付件数 × 履歴件数の行ができるので分けて取得する。
+  const events = await listTicketEvents(employee, teamId, ticketId);
+
   return {
     ...ticket,
     workStatus: ticket.workStatus,
     archivedAt: ticket.archivedAt?.toISOString() ?? null,
     attachments,
+    events,
   };
 }

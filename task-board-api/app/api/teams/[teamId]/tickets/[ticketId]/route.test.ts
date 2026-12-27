@@ -56,6 +56,7 @@ const ticket = {
   dueDate: null,
   archivedAt: "2026-12-01T00:00:00.000Z",
   attachments: [],
+  events: [{ eventType: "approved", actorName: "承認担当", occurredAt: "2026-11-01T00:00:00.000Z" }],
 } satisfies TicketDetail;
 
 // 共通基盤の認証APIをテスト用に置き換える。

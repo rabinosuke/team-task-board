@@ -94,6 +94,23 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       { attname: "uploaded_by_employee_id" },
     ]);
   });
+
+  test("ボードAPIは変更履歴の5列だけを読める", async () => {
+    // reason・before_values・after_values の参照権限が付いても検知する。
+    const result = await getDb().$client.query(`
+      SELECT attname
+      FROM pg_attribute
+      WHERE attrelid = 'public.ticket_events'::regclass
+        AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege('task_board_api', attrelid, attnum, 'SELECT')
+      ORDER BY attname
+    `);
+
+    expect(result.rows.map((row) => row.attname)).toEqual([
+      "actor_employee_id", "event_type", "id", "occurred_at", "ticket_id",
+    ]);
+  });
+
   // チームテーブルの更新権限を確認する。
   test("ボードAPIで更新できるチームの列は採番用の列だけ", async () => {
 

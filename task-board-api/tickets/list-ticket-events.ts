@@ -1,0 +1,46 @@
+import { and, asc, eq, or } from "drizzle-orm";
+import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
+import { isTicketEventType, type TicketEvent } from "@team-task-board/board-contracts/tickets";
+import { getDb } from "@team-task-board/db-client";
+import { employees } from "../../platform-api/db/schema/accounts";
+import { teamMemberships } from "../db/schema/teams";
+import { ticketEvents } from "../db/schema/ticket-creation";
+import { tickets } from "../db/schema/tickets";
+import { ticketQueryConditions } from "./ticket-query-conditions";
+
+// 詳細で検査済みのIDを使い、取得時点の所属とチケットの公開状態を再確認する。
+export async function listTicketEvents(
+  employee: EmployeeIdentity,
+  teamId: string,
+  ticketId: string,
+): Promise<TicketEvent[]> {
+  const conditions = ticketQueryConditions(employee, teamId);
+  const rows = await getDb()
+    .select({
+      eventType: ticketEvents.eventType,
+      actorName: employees.fullName,
+      occurredAt: ticketEvents.occurredAt,
+    })
+    .from(tickets)
+    .innerJoin(teamMemberships, conditions.membership)
+    .innerJoin(ticketEvents, eq(ticketEvents.ticketId, tickets.id))
+    .leftJoin(employees, and(
+      eq(employees.companyId, teamMemberships.companyId),
+      eq(employees.id, ticketEvents.actorEmployeeId),
+    ))
+    .where(and(
+      conditions.visible,
+      eq(tickets.id, ticketId),
+      // 承認済みでも、申請・差し戻し・再提出の経緯は通常の詳細に出さない。
+      or(
+        and(eq(tickets.approvalStatus, "not_required"), eq(ticketEvents.eventType, "created")),
+        and(eq(tickets.approvalStatus, "approved"), eq(ticketEvents.eventType, "approved")),
+      ),
+    ))
+    .orderBy(asc(ticketEvents.occurredAt), asc(ticketEvents.id));
+
+  return rows.map(({ eventType, actorName, occurredAt }) => {
+    if (!isTicketEventType(eventType)) throw new Error("公開対象外の操作です。");
+    return { eventType, actorName, occurredAt: occurredAt.toISOString() };
+  });
+}

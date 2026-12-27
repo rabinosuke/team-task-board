@@ -63,7 +63,7 @@ export async function fetchTicketDetail(
     return { ok: false, status: response.status } as const;
   }
 
-  // ④の応答チェックを通して、選択したチケットかも確認する。
+  // 添付・変更履歴を含む応答を検査し、選択したチケットかも確認する。
   const ticket = readTicketDetail(await response.json());
   if (ticket.id !== ticketId) {
     throw new Error("チケットIDが一致しません");

@@ -133,6 +133,29 @@ export type BoardResponse = {
 // 添付の有無はカードだけで使うため除外する。
 type TicketBase = Omit<BoardTicket, "hasAttachments">;
 
+// 通常のチケット詳細に表示できる操作。申請履歴は含めない。
+export type TicketEvent = {
+  eventType: "created" | "approved";
+  actorName: string | null;
+  occurredAt: string;
+};
+
+export function isTicketEventType(value: unknown): value is TicketEvent["eventType"] {
+  return value === "created" || value === "approved";
+}
+
+// 余分な項目（差し戻し理由や修正前の値など）を含む応答も拒否する。
+function isTicketEvent(value: unknown): value is TicketEvent {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 3) return false;
+  if (!("occurredAt" in value) || typeof value.occurredAt !== "string") return false;
+  const timestamp = Date.parse(value.occurredAt);
+  return (
+    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value.occurredAt &&
+    "eventType" in value && isTicketEventType(value.eventType) &&
+    "actorName" in value && isStringOrNull(value.actorName)
+  );
+}
+
 // チケット詳細画面で使用するデータの型。
 export type TicketDetail = TicketBase & {
 
@@ -147,6 +170,9 @@ export type TicketDetail = TicketBase & {
 
   // 削除されていない添付資料の一覧。
   attachments: TicketAttachment[];
+
+  // 閲覧可能な変更履歴。該当する記録がなければ空配列。
+  events: TicketEvent[];
 };
 
 // チケット詳細取得APIが返す応答全体の型。
@@ -220,6 +246,7 @@ function isTicketDetail(
     ) &&
 
     "attachments" in value && isTicketAttachmentList(value.attachments) &&
+    "events" in value && Array.isArray(value.events) && value.events.every(isTicketEvent) &&
 
     // アーカイブ日時がnullまたは文字列であることを確認する。
     "archivedAt" in value &&

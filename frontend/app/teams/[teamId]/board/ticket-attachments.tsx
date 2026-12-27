@@ -2,10 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TicketAttachment } from "@team-task-board/board-contracts/attachments";
 import { fetchTicketAttachment } from "./ticket-api";
-
-const dateFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short",
-});
+import TicketTime from "./ticket-time";
 
 // 起票時の上限と同じく1MBを100万バイトで扱う。
 function formatSize(bytes: number) {
@@ -86,7 +83,7 @@ export default function TicketAttachments({ teamId, ticketId, attachments }: Pro
                 <p className="mt-1 flex flex-wrap gap-x-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
                   <span title={`${file.sizeBytes.toLocaleString("ja-JP")} バイト`}>{formatSize(file.sizeBytes)}</span>
                   <span><span className="sr-only">添付者：</span>{file.uploaderName ?? "氏名未取得"}</span>
-                  <time dateTime={file.uploadedAt}>{dateFormat.format(new Date(file.uploadedAt))}</time>
+                  <TicketTime value={file.uploadedAt} />
                 </p>
               </div>
               <button

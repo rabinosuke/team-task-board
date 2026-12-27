@@ -41,7 +41,7 @@ export function GET(
         return null;
       }
 
-      // 5. 取得したチケット詳細を返す。
+      // 5. 添付一覧と公開できる変更履歴を含むチケット詳細を返す。
       // 共通処理がJSON形式に変換して200を返す。
       return {
         ticket,

@@ -226,6 +226,7 @@ const detail: TicketDetail = {
   dueDate: null,
   archivedAt: null,
   attachments: [],
+  events: [],
 };
 
 test("詳細は未割当・説明なしでも取得でき、説明の改行も保持する", () => {
@@ -248,6 +249,21 @@ test("詳細は添付一覧を必須とし、欠落・重複・不正な添付�
     [{ ...file, id: "invalid" }], [{ ...file, sizeBytes: -1 }], [{ ...file, sizeBytes: 10_000_001 }],
     [{ ...file, fileName: "../資料.txt" }], [{ ...file, uploadedAt: "invalid" }],
     [{ ...file, uploaderName: 1 }], [{ ...file, storageKey: randomUUID() }],
+  ]) {
+    expect(() => read(invalid)).toThrow();
+  }
+});
+
+test("変更履歴は直接起票と承認だけを受け取り、非公開の履歴や余分な項目を拒否する", () => {
+  const event = { eventType: "created", actorName: "起票者", occurredAt: "2026-12-27T04:00:00.000Z" };
+  const read = (events: unknown) => readTicketDetail({ ticket: { ...detail, events } });
+  expect(read([event]).events).toEqual([event]);
+  expect(read([{ ...event, eventType: "approved", actorName: null }]).events).toHaveLength(1);
+  for (const invalid of [
+    undefined, null, event, [null], [{ ...event, eventType: "requested" }],
+    [{ ...event, eventType: "unknown" }], [{ ...event, actorName: 1 }],
+    [{ ...event, occurredAt: "2026-02-30T01:00:00.000Z" }], [{ ...event, occurredAt: null }],
+    [{ ...event, reason: "非公開" }], [{ ...event, beforeValues: {} }], [{ ...event, afterValues: {} }],
   ]) {
     expect(() => read(invalid)).toThrow();
   }
