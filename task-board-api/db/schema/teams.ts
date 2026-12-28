@@ -1,3 +1,4 @@
+import { CREATION_MODES, SCOPES } from "@team-task-board/board-contracts/settings";
 import { TEAM_ROLES } from "@team-task-board/board-contracts/teams";
 import {
   boolean,
@@ -31,18 +32,10 @@ export const teamCreationGrants = pgTable(
 );
 
 // チームでチケットをどう起票できるか。
-export const teamCreationMode = pgEnum("team_creation_mode", [
-  "all_direct",        // 全メンバーが直接起票できる。
-  "selected_direct",   // リーダーと、指定されたメンバーが直接起票できる。
-  "approval_required", // 直接起票の権限がないメンバーは申請する。
-]);
+export const teamCreationMode = pgEnum("team_creation_mode", CREATION_MODES);
 
 // 承認・編集・担当変更などを、誰ができるか。
-export const teamPermissionScope = pgEnum("team_permission_scope", [
-  "leaders",          // リーダーのみ。
-  "all_members",      // 全メンバー。
-  "selected_members", // リーダーと、指定されたメンバー。
-]);
+export const teamPermissionScope = pgEnum("team_permission_scope", SCOPES);
 
 // チームの基本情報と、チームごとの操作ルールを保存する。
 export const teams = pgTable(
@@ -70,6 +63,9 @@ export const teams = pgTable(
     approvalScope: teamPermissionScope("approval_scope").notNull().default("leaders"),
     editScope: teamPermissionScope("edit_scope").notNull().default("leaders"),
     reassignScope: teamPermissionScope("reassign_scope").notNull().default("leaders"),
+
+    // 操作ルールと個別権限だけの版。起票による採番とは独立して進める。
+    settingsVersion: integer("settings_version").notNull().default(1),
 
     // このチームで最後に使ったチケット番号。最初は0。
     lastTicketNo: integer("last_ticket_no").notNull().default(0),

@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -17,6 +18,7 @@ export async function changeTicketStatus(
 ) {
   const conditions = ticketQueryConditions(employee, teamId);
   return getDb().transaction(async (tx) => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     const [current] = await tx
       .select({
         workStatus: tickets.workStatus,

@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import type { AssignmentChange, TicketAssignment } from "@team-task-board/board-contracts/tickets";
 import { getDb } from "@team-task-board/db-client";
@@ -35,6 +36,7 @@ export async function changeTicketAssignee(
   const conditions = ticketQueryConditions(employee, teamId);
 
   return getDb().transaction(async (tx) => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     // 同じチケットを先に更新している人がいれば、確定を待って最新の担当を読む。
     const [ticket] = await tx
       .select({

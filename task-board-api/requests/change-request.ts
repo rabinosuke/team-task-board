@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import { isAbsolute } from "node:path";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -28,6 +29,7 @@ const transitions = {
 
 export async function changeRequest(employee: EmployeeIdentity, teamId: string, id: string, change: Decision | Resubmission) {
   return getDb().transaction(async tx => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     // 同じ申請への操作を直列化する。ロック待ちの間の権限変更も反映する。
     const initial = await requestAccess(tx, employee, teamId);
     if (!initial) return "missing";

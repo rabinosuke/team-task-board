@@ -24,7 +24,21 @@ flowchart TD
     Finished -->|ボードに戻る| Board
     Board --> Archived["アーカイブ一覧"]
     Archived -->|ボードに戻る| Board
-    Board -->|リーダー| Settings["チーム設定<br/>メンバー・操作権限"]
+    Board -->|リーダー| Settings["チーム設定"]
+    Settings --> Rules["操作ルール・個別権限"]
+    Rules -->|入力に不備| Correction["操作と対象者を示し、入力を保持"]
+    Correction --> Rules
+    Rules -->|未保存で戻る| Discard["離脱の確認"]
+    Discard -->|離れる| Board
+    Discard -->|残る| Rules
+    Rules -->|ログイン交代| CheckViewer["前の入力を破棄して権限を再確認"]
+    CheckViewer -->|リーダー| Settings
+    CheckViewer -->|一般メンバー| Denied["設定を非表示"]
+    Rules -->|変更を保存| Saved["確定した設定・権限を再表示"]
+    Rules -->|他のリーダーと競合| Compare["最新版と変更案を比較"]
+    Compare -->|復元または破棄| Rules
+    Saved -->|ボードに戻る| Board
+    Settings -.->|今後| Members["メンバー・役割管理"]
 
     Finished -->|チケットを選ぶ| Detail
     Detail -.->|再開したチケットを一覧から外す| Finished

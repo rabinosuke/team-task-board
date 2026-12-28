@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@team-task-board/db-client";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -17,6 +18,7 @@ export async function editTicket(
 ) {
   const conditions = ticketQueryConditions(employee, teamId);
   return getDb().transaction(async (tx) => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     // 先に保存中の人がいれば、その更新が確定してから最新の内容を読む。
     const [current] = await tx.select({
       title: tickets.title,

@@ -1,3 +1,4 @@
+import { adminEvents } from "../../platform-api/db/schema/admin-events";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -87,6 +88,7 @@ const boardTest = test
         await tx.delete(ticketEvents).where(inArray(ticketEvents.ticketId, ticketIds));
         await tx.delete(tickets).where(inArray(tickets.teamId, teamIds));
 
+        await tx.delete(adminEvents).where(eq(adminEvents.companyId, companyId));
         // 所属を削除する前に個別権限を削除する。
         await tx.delete(teamMemberPermissions).where(inArray(teamMemberPermissions.teamId, teamIds));
         await tx.delete(teamMemberships).where(eq(teamMemberships.companyId, companyId));

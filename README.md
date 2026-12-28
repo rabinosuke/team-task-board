@@ -66,6 +66,8 @@ docker compose up -d
 
 ### 起票と添付資料
 
+[チーム設定・操作権限管理](docs/team-settings.md)には [0019](platform-api/drizzle/0019_team_settings.sql) が必要です。開発用の移行を適用し、リーダーとしてボードの「チーム設定」を開いてください。操作ルールと個別権限を変更すると、過去の申請履歴を読める人も変わります。
+
 0018適用後は、開いていたページを再読み込みしてください。旧画面から操作IDなしで起票・添付追加を送ると400になります。キャンセル・×・Escで起票の入力を破棄します。送信結果が分からない場合、同じ入力欄を閉じずに同じ内容を再送できます。閉じて新規作成するときは、前の結果を一覧で確認してください。
 
 起票には [0008](platform-api/drizzle/0008_add_ticket_creation.sql)、ボードでのクリップ表示には [0009](platform-api/drizzle/0009_grant_board_attachment_presence.sql)、添付のダウンロードには [0010](platform-api/drizzle/0010_grant_ticket_attachment_reads.sql)、起票・承認の履歴には [0011](platform-api/drizzle/0011_grant_ticket_event_reads.sql)、担当変更と現在の詳細表示には [0012](platform-api/drizzle/0012_grant_ticket_assignee_change.sql)、タイトル・説明・期限の編集には [0013](platform-api/drizzle/0013_grant_ticket_edit.sql)、ステータス変更には [0014](platform-api/drizzle/0014_grant_ticket_status_change.sql)、起票後の添付削除には [0015](platform-api/drizzle/0015_grant_ticket_attachment_delete.sql)、アーカイブ・解除には [0016](platform-api/drizzle/0016_grant_ticket_archive.sql)、起票申請の確認・承認・再提出には [0017](platform-api/drizzle/0017_grant_ticket_requests.sql)、起票と添付追加の再送判定には [0018](platform-api/drizzle/0018_ticket_operation_keys.sql) までの適用が必要です。既存環境は[DBの変更を反映する](#dbの変更を反映する)の手順で更新してください。
@@ -155,4 +157,4 @@ npm install --prefix "$HOME/.cache/team-task-board-browser" playwright@1.62.1
 NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browser/check.sh
 ```
 
-直接起票・申請のキャンセル、×、Esc、同姓同名の担当候補、起票・添付追加の応答喪失と再送、保存後の詳細取得、再開・アーカイブ・解除、スマホ幅の申請とPC幅の承認を確認します。さらに、別画面から戻った後の遅延応答、カード移動中の操作、長文編集、競合した下書きの復元、同名ファイル、絞り込みと担当変更、取り下げの連続タップ、申請一覧のフォーカス、脱退後の再開と却下、本文サイズの境界を確認します。[レビュー23項目の確認表](docs/handoff.md#追加レビュー23項目の対応)も参照してください。再送試験は実際の保存を通した後に最初の応答を破棄します。保存済みで詳細だけ取得できないケースは、更新成功後の応答を204に置き換えて確認します。
+直接起票・申請のキャンセル、×、Esc、同姓同名の担当候補、起票・添付追加の応答喪失と再送、保存後の詳細取得、再開・アーカイブ・解除、スマホ幅の申請とPC幅の承認を確認します。さらに、別画面から戻った後の遅延応答、カード移動中の操作、長文編集、競合した下書きの復元、同名ファイル、絞り込みと担当変更、取り下げの連続タップ、申請一覧のフォーカス、脱退後の再開と却下、本文サイズの境界を確認します。[設定画面の単体テスト](frontend/test/settings-model.test.mjs)は `docker compose exec -T frontend node --test test/settings-model.test.mjs` で実行します。ブラウザでは別タブのログイン交代、承認・起票権限解除後の履歴移動、未保存と保存中の離脱、入力エラーの対象表示も確認します。設定画面では9種類の個別権限の付与と解除、競合、通信切断、画面を開き直したときの状態も確認します。[レビュー23項目の確認表](docs/handoff.md#追加レビュー23項目の対応)も参照してください。再送試験は実際の保存を通した後に最初の応答を破棄します。保存済みで詳細だけ取得できないケースは、更新成功後の応答を204に置き換えて確認します。

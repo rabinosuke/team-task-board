@@ -16,14 +16,19 @@ async function login(browser, code, errors) {
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.on("pageerror", error => errors.push(error.message));
+  await signIn(page, code);
+  await page.getByRole("link", { name: /画面回帰テスト/ }).click();
+  await button(page, "担当者別").waitFor();
+  return page;
+}
+
+async function signIn(page, code) {
   await page.goto(base + "/login", { waitUntil: "networkidle" });
   await page.locator('[name="companyId"]').fill(company);
   await page.locator('[name="employeeId"]').fill(code);
   await page.locator('[name="password"]').fill(password);
   await button(page, "ログイン").click();
-  await page.getByRole("link", { name: /画面回帰テスト/ }).click();
-  await button(page, "担当者別").waitFor();
-  return page;
+  await page.getByRole("link", { name: /画面回帰テスト/ }).waitFor();
 }
 
 async function checkCancel(page, direct) {
@@ -181,7 +186,7 @@ function scenario(name, run) {
       }
       await run({
         page, board, api, root, create, get, open, dialog: panel(page),
-        member: () => login(browser, "one", errors),
+        member: (code = "one") => login(browser, code, errors),
         detail: async id => (await get("/tickets/" + id)).ticket,
       });
       assert.deepEqual(errors, []);
@@ -503,4 +508,415 @@ scenario("本文の上限ちょうどで起票・編集ができ、1バイト超
   const ticket = await detail(id);
   assert.equal(ticket.description === changes.description, true);
   assert.equal(ticket.events.filter(event => event.eventType === "edited").length, 1);
+});
+
+scenario("チーム設定で権限を指定・解除し、一般メンバーの申請履歴とボタンに反映する", async ({ page, member, board, root, get }) => {
+  const other = await member();
+  const link = p => p.getByRole("link", { name: "チーム設定" });
+  assert.equal(await link(other).count(), 0);
+  assert.equal((await other.request.get(root + "/settings")).status(), 403);
+  await other.goto(board.replace(/board$/, "settings"), { waitUntil: "networkidle" });
+  await other.getByText("チームリーダーのみ設定できます。").waitFor();
+  await link(page).click();
+  const approval = page.getByRole("combobox", { name: "起票申請の承認", exact: true });
+  await approval.selectOption("all_members");
+  await page.getByText(/差し戻し理由や修正前/).waitFor();
+  await approval.selectOption("selected_members");
+  const selected = page.getByLabel("操作を選択");
+  const names = page.getByRole("checkbox", { name: /同じ名前［/ });
+  assert.equal(await names.count(), 2);
+  const label = await names.first().getAttribute("aria-label");
+  await names.first().check();
+  await page.getByLabel("メンバー検索").fill("該当なし");
+  await page.getByText("該当するメンバーはいません。").waitFor();
+  await selected.selectOption("assign");
+  await selected.selectOption("approve");
+  assert.ok(await names.first().isChecked());
+  await button(page, "キャンセル").click();
+  assert.ok(!await names.first().isChecked());
+  assert.equal(await approval.inputValue(), "leaders");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await approval.selectOption("selected_members");
+  await names.first().check();
+  await names.last().check();
+  await page.getByText(/過去の申請履歴も閲覧できるようになる人/).waitFor();
+  assert.ok((await page.getByText(/過去の申請履歴も閲覧できるようになる人/).innerText()).includes(label));
+  await page.getByLabel("起票方法").selectOption("selected_direct");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const save = button(page, "変更を保存");
+  await save.click();
+  await page.getByText("チーム設定を保存しました。").waitFor();
+  const updated = await get("/settings");
+  assert.equal(updated.members.filter(m => m.permissions.includes("approve")).length, 2);
+  assert.equal((await (await other.request.get(root + "/requests")).json()).canReview, true);
+  await other.goto(board, { waitUntil: "networkidle" });
+  assert.equal(await other.getByRole("button", { name: /新規起票/ }).count(), 0);
+  await other.getByRole("link", { name: "起票申請" }).click();
+  await other.getByRole("button", { name: /申請履歴/ }).waitFor();
+  await approval.selectOption("leaders");
+  await page.getByLabel("起票方法").selectOption("approval_required");
+  await names.first().uncheck();
+  await names.last().uncheck();
+  await page.getByText(/他の人の申請履歴が見られなくなる人/).waitFor();
+  await save.click();
+  await page.getByText("チーム設定を保存しました。").waitFor();
+  assert.equal((await (await other.request.get(root + "/requests")).json()).canReview, false);
+  await other.goto(board, { waitUntil: "networkidle" });
+  await button(other, "＋ 新規起票（承認が必要）").waitFor();
+});
+
+scenario("設定の競合は差分だけ復元し、応答喪失と保存後の取得失敗では再送しない", async ({ page, root, api, get }) => {
+  await page.getByRole("link", { name: "チーム設定" }).click();
+  const edit = page.getByRole("combobox", { name: "チケットの編集", exact: true });
+  const archive = page.getByLabel("操作を選択");
+  const save = button(page, "変更を保存");
+  await edit.selectOption("all_members");
+  const before = await get("/settings");
+  const external = await api.patch(root + "/settings", { data: {
+    version: before.version, expectedViewerEmployeeId: before.team.viewerEmployeeId, rules: { reassignScope: "all_members" }, permissions: [],
+  } });
+  assert.equal(external.status(), 200);
+  await save.click();
+  await button(page, "変更案を復元").click();
+  assert.equal(await edit.inputValue(), "all_members");
+  assert.equal(await page.getByRole("combobox", { name: "担当者の変更", exact: true }).inputValue(), "all_members");
+  assert.equal((await get("/settings")).rules.editScope, "leaders");
+  let patches = 0;
+  let failedRead = false;
+  await page.route("**/settings", async route => {
+    if (route.request().method() === "GET") {
+      if (patches === 2 && !failedRead) {
+        failedRead = true;
+        return route.fulfill({ status: 503 });
+      }
+      return route.continue();
+    }
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    patches++;
+    if (patches === 1) return route.abort("failed");
+    return route.fulfill({ status: 204 });
+  });
+  await save.click();
+  await button(page, "最新の設定を取得").click();
+  await page.getByText("変更内容はすでに反映されています。").waitFor();
+  assert.equal(patches, 1);
+  await archive.selectOption("archive");
+  await page.getByRole("checkbox", { name: /同じ名前［/ }).first().check();
+  await save.click();
+  await button(page, "最新の設定を取得").click();
+  await page.getByText(/保存しました。設定の読み込みに失敗/).waitFor();
+  await button(page, "最新の設定を取得").click();
+  await page.getByText("保存済みの設定を読み込みました。").waitFor();
+  assert.equal(patches, 2);
+  assert.equal((await get("/settings")).version, before.version + 3);
+});
+
+async function cancelBack(page) {
+  const prompted = page.waitForEvent("dialog", { timeout: 5000 });
+  await page.evaluate(() => history.back());
+  const dialog = await prompted;
+  assert.equal(dialog.type(), "beforeunload");
+  await dialog.dismiss();
+}
+
+scenario("設定を破棄して戻った後は未保存の変更を残さず、別画面で保存した設定を表示する", async ({ page, root, api, get }) => {
+  const settings = page.getByRole("link", { name: "チーム設定" });
+  const edit = page.getByRole("combobox", { name: "チケットの編集", exact: true });
+  const before = await get("/settings");
+  await settings.click();
+  await edit.selectOption(before.rules.editScope === "all_members" ? "leaders" : "all_members");
+  page.once("dialog", prompt => prompt.accept());
+  await page.getByRole("link", { name: "ボードに戻る" }).click();
+  await settings.click();
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(), before.rules.editScope);
+  assert.ok(await button(page, "変更を保存").isDisabled());
+
+  await edit.selectOption("selected_members");
+  await cancelBack(page);
+  assert.equal(await edit.inputValue(), "selected_members");
+  page.once("dialog", prompt => prompt.accept());
+  await page.goBack();
+  await settings.waitFor();
+  const other = await api.patch(root + "/settings", { data: {
+    version: before.version, expectedViewerEmployeeId: before.team.viewerEmployeeId, rules: { editScope: "leaders" }, permissions: [],
+  } });
+  assert.equal(other.status(), 200);
+  await settings.click();
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(), "leaders");
+  assert.ok(await button(page, "変更を保存").isDisabled());
+});
+
+scenario("一般メンバーに9種類をまとめて付与・解除し、ボードと詳細の操作を照合する", async ({ page, board, get, root, member, create }) => {
+  const user = await member();
+  const viewer = async path => {
+    const response = await user.request.get(root + path);
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const id = (await viewer("/board")).team.viewerEmployeeId;
+  const leader = (await get("/board")).team.viewerEmployeeId;
+  const assigned = await create("権限確認・担当済み", { assigneeEmployeeId: leader, attachments: sample });
+  const free = await create("権限確認・空き");
+  await page.getByRole("link", { name: "チーム設定" }).click();
+  const getScope = name => page.getByRole("combobox", { name, exact: true });
+  await getScope("起票方法").selectOption("approval_required");
+  for (const name of ["起票申請の承認", "チケットの編集", "担当者の変更"]) {
+    await getScope(name).selectOption("selected_members");
+  }
+  await page.getByRole("checkbox", { name: "未割当を自分で引き受ける" }).uncheck();
+  const selection = getScope("操作を選択");
+  const label = (await get("/settings")).members.find(m => m.employeeId === id).name;
+  const codes = await selection.locator("option").evaluateAll(options => options.map(o => o.value));
+  assert.equal(codes.length, 9);
+  for (const granted of [true, false]) {
+    for (const code of codes) {
+      await selection.selectOption(code);
+      await page.getByRole("checkbox", { name: label, exact: true }).setChecked(granted);
+    }
+    const saved = page.waitForResponse(r => r.url() === root + "/settings" && r.request().method() === "PATCH");
+    await button(page, "変更を保存").click();
+    assert.equal((await saved).status(), 200);
+    await page.getByText("チーム設定を保存しました。").waitFor();
+    const snapshot = await get("/settings");
+    const persisted = snapshot.members.find(m => m.employeeId === id).permissions;
+    assert.deepEqual(persisted.sort(), granted ? [...codes].sort() : []);
+    assert.equal((await viewer("/requests")).canReview, granted);
+    const detail = (await viewer("/tickets/" + assigned)).ticket;
+    assert.equal(detail.canChangeStatus, granted);
+    assert.equal(detail.canEdit, granted);
+    assert.equal(detail.canArchive, granted);
+    assert.equal(detail.assignment.canReassign, granted);
+    assert.equal(detail.assignment.canUnassign, granted);
+    assert.equal(detail.attachments[0].canDelete, granted);
+    const unassigned = (await viewer("/tickets/" + free)).ticket;
+    assert.equal(unassigned.assignment.canAssign, granted);
+    assert.equal(unassigned.assignment.canClaim, false);
+    await user.goto(board, { waitUntil: "networkidle" });
+    await button(user, granted ? "＋ 新規起票" : "＋ 新規起票（承認が必要）").waitFor();
+    await button(user, "権限確認・担当済み").click();
+    const detailPanel = panel(user);
+    await button(detailPanel, "old.txtをダウンロード").waitFor();
+    for (const name of ["編集", "アーカイブする", "引き継ぐ", "未割当に戻す", "old.txtを削除", "完了"]) {
+      assert.equal(await button(detailPanel, name).isVisible(), granted, name);
+    }
+    await button(detailPanel, "閉じる").click();
+    await button(user, "権限確認・空き").click();
+    await detailPanel.getByText("添付資料はありません。").waitFor();
+    assert.equal(await button(detailPanel, "割り振る").isVisible(), granted);
+    assert.equal(await button(detailPanel, "自分が引き受ける").count(), 0);
+    await button(detailPanel, "閉じる").click();
+  }
+});
+
+async function updateSettings({ api, root }, rules, permissions = []) {
+  const current = await api.get(root + "/settings");
+  assert.equal(current.status(), 200);
+  const { team, version } = await current.json();
+  const response = await api.patch(root + "/settings", { data: {
+    version, expectedViewerEmployeeId: team.viewerEmployeeId, rules, permissions,
+  } });
+  assert.equal(response.status(), 200);
+  return response.json();
+}
+
+scenario("承認権限を解除後、履歴で戻っても他人の申請を表示しない", async ctx => {
+  const { member, root, get } = ctx;
+  const reviewer = await member();
+  const applicant = await member("two");
+  const id = (await (await reviewer.request.get(root + "/board")).json()).team.viewerEmployeeId;
+  const permission = { employeeId: id, code: "approve", granted: true };
+  await updateSettings(ctx, { approvalScope: "selected_members", creationMode: "approval_required" }, [permission]);
+  const title = "権限切り替え・申請一覧";
+  const result = await applicant.request.post(root + "/tickets", {
+    headers: { "Idempotency-Key": crypto.randomUUID() }, multipart: { title, expectedMode: "request" },
+  });
+  assert.equal(result.status(), 201);
+  const request = (await result.json()).ticket;
+  await reviewer.getByRole("link", { name: "起票申請" }).click();
+  await button(reviewer, title).waitFor();
+  await reviewer.getByRole("link", { name: "ボードに戻る" }).click();
+  await button(reviewer, "担当者別").waitFor();
+  await updateSettings(ctx, { creationMode: "selected_direct" }, [{ ...permission, granted: false }]);
+  assert.ok((await get("/requests")).requests.some(row => row.id === request.id));
+  assert.equal((await reviewer.request.get(root + "/requests/" + request.id)).status(), 404);
+  await reviewer.goBack();
+  await reviewer.getByRole("heading", { name: "起票申請" }).waitFor();
+  await reviewer.getByRole("button", { name: /自分の申請/, pressed: true }).waitFor();
+  assert.equal(await button(reviewer, title).isVisible(), false);
+  assert.equal(await reviewer.getByRole("button", { name: /承認待ち|申請履歴/ }).count(), 0);
+  await reviewer.goForward();
+  await button(reviewer, "担当者別").waitFor();
+  assert.equal(await reviewer.getByRole("button", { name: /新規起票/ }).count(), 0);
+});
+
+scenario("起票中の権限変更は入力を残し、キャンセル時に最新のボタンへ更新する", async ctx => {
+  await updateSettings(ctx, { creationMode: "all_direct" });
+  const user = await ctx.member();
+  await button(user, "＋ 新規起票").click();
+  const dialog = panel(user);
+  await dialog.locator("[name=title]").fill("未保存の起票");
+  await updateSettings(ctx, { creationMode: "selected_direct" });
+  await button(dialog, "起票").click();
+  await dialog.getByText("起票する権限がありません。").waitFor();
+  assert.equal(await dialog.locator("[name=title]").inputValue(), "未保存の起票");
+  await button(dialog, "キャンセル").click();
+  await button(user, "＋ 新規起票").waitFor({ state: "hidden" });
+  assert.equal((await (await user.request.get(ctx.root + "/board")).json()).team.ticketPermissions.mode, "forbidden");
+});
+
+scenario("同じ社員の再ログインでは起票内容と添付を保持し、別の社員には引き継がない", async ({ page, board, dialog }) => {
+  const tab = await page.context().newPage();
+  const open = button(page, "＋ 新規起票");
+  await open.click();
+  const field = name => dialog.locator('[name="' + name + '"]');
+  await field("title").fill("再ログイン前の起票");
+  await field("description").fill("保存前の説明");
+  await field("attachments").setInputFiles(sample);
+
+  async function recheck(code) {
+    const release = Promise.withResolvers();
+    const path = url => url.pathname === new URL(board).pathname;
+    await page.route(path, async route => {
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    const refresh = page.waitForRequest(r => path(new URL(r.url())) && r.headers().rsc === "1");
+    try {
+      await signIn(tab, code);
+      await refresh;
+      await page.getByText("最新の情報を読み込み中…").waitFor();
+      assert.equal(await dialog.isVisible(), false);
+    } finally {
+      release.resolve();
+    }
+    await page.bringToFront();
+    await page.getByText("最新の情報を読み込み中…").waitFor({ state: "hidden" });
+    await page.getByText("チーム一覧に戻る", { exact: true }).waitFor();
+  }
+
+  await recheck("leader");
+  assert.ok(await dialog.isVisible());
+  assert.equal(await field("title").inputValue(), "再ログイン前の起票");
+  assert.equal(await field("description").inputValue(), "保存前の説明");
+  assert.deepEqual(await field("attachments").evaluate(el => Array.from(el.files, file => file.name)), [sample.name]);
+  await recheck("second");
+  assert.equal(await dialog.count(), 0);
+  await open.click();
+  assert.equal(await field("title").inputValue(), "");
+  assert.equal(await field("description").inputValue(), "");
+  assert.equal(await field("attachments").evaluate(el => el.files.length), 0);
+  await button(dialog, "キャンセル").click();
+});
+
+scenario("設定の再取得で未編集なら表示と版を更新し、編集中は変更案を保つ", async ctx => {
+  const { page, root, get, member } = ctx;
+  const second = await member("second");
+  const other = { root, api: second.request };
+  await updateSettings(other, { editScope: "leaders", reassignScope: "leaders" });
+  await page.getByRole("link", { name: "チーム設定" }).click();
+  const edit = page.getByRole("combobox", { name: "チケットの編集", exact: true });
+  const assign = page.getByRole("combobox", { name: "担当者の変更", exact: true });
+  const save = button(page, "変更を保存");
+  async function refocus() {
+    const checked = page.waitForResponse(r => r.url() === root + "/settings" && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal((await checked).status(), 200);
+    await edit.waitFor();
+  }
+  assert.equal(await edit.inputValue(), "leaders");
+  const latest = await updateSettings(other, { editScope: "all_members" });
+  await refocus();
+  assert.equal(await edit.inputValue(), "all_members");
+  assert.ok(await save.isDisabled());
+  await assign.selectOption("selected_members");
+  const saved = page.waitForResponse(r => r.url() === root + "/settings" && r.request().method() === "PATCH");
+  await save.click();
+  const response = await saved;
+  assert.equal(response.request().postDataJSON().version, latest.version);
+  assert.equal(response.status(), 200);
+  await page.getByText("チーム設定を保存しました。").waitFor();
+
+  await assign.selectOption("all_members");
+  await updateSettings(other, { editScope: "leaders" });
+  await refocus();
+  assert.equal(await assign.inputValue(), "all_members");
+  assert.ok(await save.isEnabled());
+  await button(page, "キャンセル").click();
+  assert.equal(await edit.inputValue(), "leaders");
+  assert.equal(await assign.inputValue(), (await get("/settings")).rules.reassignScope);
+  assert.ok(await save.isDisabled());
+});
+
+scenario("他タブで別のリーダー・一般メンバーに交代すると古い設定を破棄する", async ctx => {
+  const { page, get, root } = ctx;
+  const before = await updateSettings(ctx, { editScope: "leaders" });
+  await page.getByRole("link", { name: "チーム設定" }).click();
+  const edit = page.getByRole("combobox", { name: "チケットの編集", exact: true });
+  await edit.selectOption("all_members");
+  const tab = await page.context().newPage();
+  async function switchLogin(code) {
+    const checked = page.waitForResponse(r => r.url() === root + "/settings" && r.request().method() === "GET");
+    await signIn(tab, code);
+    await page.bringToFront();
+    await checked;
+  }
+  await switchLogin("second");
+  await page.getByRole("button", { name: "変更を保存", disabled: true }).waitFor();
+  assert.equal(await edit.inputValue(), "leaders");
+  assert.notEqual((await get("/settings")).team.viewerEmployeeId, before.team.viewerEmployeeId);
+  assert.equal((await get("/settings")).version, before.version);
+  await edit.selectOption("all_members");
+  await switchLogin("one");
+  await page.getByText("チームリーダーのみ設定できます。").waitFor();
+  assert.equal(await edit.count(), 0);
+  assert.equal((await page.request.get(root + "/settings")).status(), 403);
+});
+
+scenario("承認範囲の切替と、個別指定のエラー位置、保存中の離脱を確認する", async ctx => {
+  const { page, get } = ctx;
+  const person = (await get("/settings")).members.find(m => m.role === "member");
+  await updateSettings(ctx, { approvalScope: "all_members" },
+    [{ employeeId: person.employeeId, code: "approve", granted: true }]);
+  await page.getByRole("link", { name: "チーム設定" }).click();
+  const choose = page.getByLabel("操作を選択");
+  await choose.selectOption("assign");
+  await page.getByRole("combobox", { name: "起票申請の承認", exact: true }).selectOption("selected_members");
+  const summary = page.getByRole("heading", { name: "変更内容" }).locator("..");
+  assert.ok((await summary.innerText()).includes(person.name));
+  const check = page.getByRole("checkbox", { name: person.name, exact: true });
+  await check.check();
+  const submitted = Promise.withResolvers(), release = Promise.withResolvers();
+  let attempts = 0;
+  await page.route("**/api/teams/*/settings", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 400, json: {
+      issue: { field: "permissions", index: 0 }, message: "指定を確認してください。",
+    } });
+    submitted.resolve();
+    await release.promise;
+    return route.continue();
+  });
+  await button(page, "変更を保存").click();
+  // Next.js の画面遷移通知も alert なので、設定フォーム内の入力エラーだけを読む。
+  const alert = page.locator("form").getByRole("alert");
+  await alert.waitFor();
+  assert.equal(await alert.innerText(), "割り振り（" + person.name + "）　指定を確認してください。");
+  assert.ok(await check.isChecked());
+  await button(page, "変更を保存").click();
+  await submitted.promise;
+  try {
+    assert.equal(await page.getByRole("link", { name: "ボードに戻る" }).count(), 0);
+    await cancelBack(page);
+    await button(page, "保存中…").waitFor();
+    assert.equal(await button(page, "保存中…").isDisabled(), true);
+  } finally {
+    release.resolve();
+  }
+  await page.getByText("チーム設定を保存しました。").waitFor();
+  assert.equal(attempts, 2);
+  assert.equal((await get("/settings")).rules.approvalScope, "selected_members");
 });

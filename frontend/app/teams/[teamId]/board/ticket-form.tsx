@@ -73,6 +73,7 @@ export default function TicketForm({
   >(null);
   const isRequest = mode === "request";
   const formRef = useRef<HTMLFormElement>(null);
+  const refreshAfterClose = useRef(false);
   const operationId = useRef<string | null>(null);
 
   // Next.js が画面を隠して保持した場合も、フォームと進行中の応答を次の表示に持ち込まない。
@@ -84,6 +85,7 @@ export default function TicketForm({
     return () => {
       generation.current = atOpen + 1;
       operationId.current = null;
+      refreshAfterClose.current = false;
       panel?.close();
       resetInputs(form);
       setIsSubmitting(false);
@@ -98,6 +100,9 @@ export default function TicketForm({
     operationId.current = null;
     setErrorMessage("");
     panelRef.current?.close();
+    // 送信を拒否されても入力は破棄せず、閉じた時点でボタンと候補を更新する。
+    if (refreshAfterClose.current) router.refresh();
+    refreshAfterClose.current = false;
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -121,11 +126,13 @@ export default function TicketForm({
       if (generation.current !== current) return;
       // APIがエラーを返した場合は処理を終了する。
       if (!response.ok) {
+        if ([403, 404, 409].includes(response.status)) refreshAfterClose.current = true;
         setErrorMessage(response.message);
         if (response.status === 401) router.replace("/login");
         return;
       }
 
+      refreshAfterClose.current = false;
       closeForm();
 
       // 起票後も絞り込みは変えず、表示されないときはその理由を案内する。

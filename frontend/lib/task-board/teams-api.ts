@@ -1,4 +1,5 @@
 import "server-only";
+import { readSettings } from "@team-task-board/board-contracts/settings";
 import { readRequests, type RequestsResponse } from "@team-task-board/board-contracts/requests";
 import { readTeams, type TeamListResponse } from "@team-task-board/board-contracts/teams";
 import {
@@ -56,4 +57,11 @@ export function getRequests(teamId: string) {
 
 export function getArchivedTickets(teamId: string) {
   return getTeamView(teamId, "tickets/archived", readArchivedTickets);
+}
+
+export async function getTeamSettings(teamId: string) {
+  const response = await fetchBoardWithSession(`${TEAMS_PATH}/${encodeURIComponent(teamId)}/settings`);
+  if (response?.status === 403) return "forbidden" as const;
+  if (response?.status === 404) return "not-found" as const;
+  return readResponse(response, body => readSettings(body, teamId));
 }

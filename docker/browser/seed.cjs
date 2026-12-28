@@ -43,12 +43,12 @@ async function seed() {
     await db.query("INSERT INTO teams (id,company_id,name,creation_mode,last_ticket_no) VALUES ($1,$2,'画面回帰テスト','approval_required',2)",
       [team, company]);
     const leader = randomUUID();
-    for (const code of ["leader", "one", "two"]) {
+    for (const code of ["leader", "second", "one", "two"]) {
       const id = code === "leader" ? leader : randomUUID();
       await db.query(`INSERT INTO employees (id,company_id,employee_code,full_name,email,password_hash,activated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,now())`, [id, company, code, code === "leader" ? "責任者" : "同じ名前", id + "@example.test", hash]);
+        VALUES ($1,$2,$3,$4,$5,$6,now())`, [id, company, code, code === "leader" ? "責任者" : code === "second" ? "副責任者" : "同じ名前", id + "@example.test", hash]);
       await db.query("INSERT INTO team_memberships (team_id,company_id,employee_id,role) VALUES ($1,$2,$3,$4)",
-        [team, company, id, code === "leader" ? "leader" : "member"]);
+        [team, company, id, code === "leader" || code === "second" ? "leader" : "member"]);
     }
     await seedFormerMember(db, company, team, leader, hash);
     await db.query("COMMIT");

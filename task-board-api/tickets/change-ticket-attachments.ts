@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import { identifyOperation, previousOperation } from "./ticket-operation";
 import { isAbsolute } from "node:path";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
@@ -42,6 +43,7 @@ export async function changeTicketAttachments(
     ? await identifyOperation(change.operationId, { type: "add", teamId, ticketId, attachments: change.attachments })
     : null;
   return getDb().transaction(async (tx) => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     const permissions = await getAttachmentPermissions(employee, teamId, ticketId, tx);
     if (!permissions) return "missing";
 

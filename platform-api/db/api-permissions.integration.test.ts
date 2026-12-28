@@ -56,6 +56,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
 
       // 今回追加した起票関連の権限。
       ["task_board_api", "team_member_permissions", "SELECT"],
+      ["task_board_api", "team_member_permissions", "INSERT"],
+      ["task_board_api", "team_member_permissions", "DELETE"],
+      ["task_board_api", "admin_events", "INSERT"],
       ["task_board_api", "tickets", "INSERT"],
       ["task_board_api", "ticket_events", "INSERT"],
       ["task_board_api", "ticket_attachments", "INSERT"],
@@ -137,7 +140,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
   });
 
   // チームテーブルの更新権限を確認する。
-  test("ボードAPIで更新できるチームの列は採番用の列だけ", async () => {
+  test("ボードAPIで更新できるチームの列は採番・設定・設定の版だけ", async () => {
 
     // 更新権限が付与されているカラムを取得する。
     const result = await getDb().$client.query(`
@@ -153,9 +156,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
         )
     `);
 
-    // last_ticket_noだけ更新できることを確認する。
-    expect(result.rows).toEqual([
-      { attname: "last_ticket_no" },
+    expect(result.rows.map(row => row.attname).sort()).toEqual([
+      "approval_scope", "creation_mode", "edit_scope", "last_ticket_no", "reassign_scope",
+      "self_assign_enabled", "settings_version",
     ]);
   });
 
@@ -169,6 +172,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
         AND t.relname IN (
           'teams',
           'team_memberships',
+          'admin_events',
           'team_creation_grants',
           'team_member_permissions',
           'tickets',

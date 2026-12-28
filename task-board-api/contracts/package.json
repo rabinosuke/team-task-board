@@ -6,6 +6,7 @@
   "exports": {
     "./attachments": "./attachments.ts",
     "./requests": "./requests.ts",
+    "./settings": "./settings.ts",
     "./teams": "./teams.ts",
     "./tickets": "./tickets.ts"
   },

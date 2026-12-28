@@ -1,3 +1,4 @@
+import { lockTeamRules } from "../teams/lock-team-rules";
 import { and, eq, sql } from "drizzle-orm";
 import type { ArchiveChange } from "@team-task-board/board-contracts/tickets";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
@@ -16,6 +17,7 @@ export async function changeTicketArchive(
 ) {
   const conditions = ticketQueryConditions(employee, teamId);
   return getDb().transaction(async (tx) => {
+    if (!await lockTeamRules(tx, employee.companyId, teamId)) return "missing";
     const [current] = await tx.select({
       archivedAt: tickets.archivedAt,
       assigneeEmployeeId: tickets.assigneeEmployeeId,

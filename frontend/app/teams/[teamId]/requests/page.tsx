@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { TeamRoleBadge } from "@/app/team-role";
 import { getRequests } from "@/lib/task-board/teams-api";
+import TeamScreen from "../team-screen";
 import TeamViewError from "../team-view-error";
 import RequestList from "./request-list";
 
@@ -22,15 +23,17 @@ async function Requests({ params }: Props) {
   const { team } = result;
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-5 py-8">
-      <Link href={`/teams/${teamId}/board`} prefetch={false} className="text-sm underline underline-offset-4">
-        ボードに戻る
-      </Link>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <p className="min-w-0 font-medium wrap-anywhere">{team.name}</p>
-        <TeamRoleBadge role={team.role} />
-      </div>
-      <RequestList key={`${teamId}-${team.viewerEmployeeId}-${result.canReview}`} {...result} />
-    </main>
+    <TeamScreen>
+      <main className="mx-auto w-full max-w-4xl px-5 py-8">
+        <Link href={`/teams/${teamId}/board`} prefetch={false} className="text-sm underline underline-offset-4">
+          ボードに戻る
+        </Link>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <p className="min-w-0 font-medium wrap-anywhere">{team.name}</p>
+          <TeamRoleBadge role={team.role} />
+        </div>
+        <RequestList key={`${teamId}-${team.viewerEmployeeId}-${result.canReview}`} {...result} />
+      </main>
+    </TeamScreen>
   );
 }

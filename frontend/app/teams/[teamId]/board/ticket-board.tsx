@@ -172,6 +172,18 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
             </svg>
             アーカイブ一覧
           </Link>
+          {/* ブラウザの履歴移動にも未保存の確認が働くよう、設定だけ独立した文書で開く。 */}
+          {team.role === "leader" && (
+            <a
+              href={`/teams/${team.teamId}/settings`}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
+            >
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M3 6h3m6 0h9M3 17h9m6 0h3" /><circle cx="9" cy="6" r="3" /><circle cx="15" cy="17" r="3" />
+              </svg>
+              チーム設定
+            </a>
+          )}
           {ticketPermissions.mode !== "forbidden" && (
             <TicketForm
               key={selectedId ?? filter}

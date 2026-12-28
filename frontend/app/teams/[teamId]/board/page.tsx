@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import TeamScreen from "../team-screen";
 import TeamViewError from "../team-view-error";
 import { getBoard } from "@/lib/task-board/teams-api";
 import TicketBoard from "./ticket-board";
@@ -22,14 +23,16 @@ async function BoardContent({ params }: BoardPageProps) {
   if (!board || board === "not-found") return <TeamViewError reason={board} />;
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-5 py-8">
-      <Link href="/" className="text-sm underline underline-offset-4">チーム一覧に戻る</Link>
-      {/* 同じチームの再取得では選択を保ち、チームや本人が変わったら初期化する。 */}
-      <TicketBoard
-        key={`${board.team.teamId}-${board.team.viewerEmployeeId}`}
-        team={board.team}
-        columns={board.columns}
-      />
-    </main>
+    <TeamScreen>
+      <main className="mx-auto w-full max-w-6xl px-5 py-8">
+        <Link href="/" className="text-sm underline underline-offset-4">チーム一覧に戻る</Link>
+        {/* 同じチームの再取得では選択を保ち、チームや本人が変わったら初期化する。 */}
+        <TicketBoard
+          key={`${board.team.teamId}-${board.team.viewerEmployeeId}`}
+          team={board.team}
+          columns={board.columns}
+        />
+      </main>
+    </TeamScreen>
   );
 }

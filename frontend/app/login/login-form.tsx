@@ -1,5 +1,6 @@
 "use client";
 import { useState, type SubmitEvent } from "react";
+import { notifyLogin } from "@/lib/login-change";
 import { sendLoginRequest } from "./login-api";
 import { useRouter } from "next/navigation";
 export default function LoginForm() {
@@ -38,6 +39,7 @@ export default function LoginForm() {
         return;
       }
 
+      notifyLogin();
       router.replace("/");
     } catch {
       setErrorMessage("通信に失敗しました。接続を確認して、もう一度お試しください。");

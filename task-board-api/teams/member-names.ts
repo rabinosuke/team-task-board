@@ -15,7 +15,7 @@ export function memberNames(companyId: string, teamId: string, alias = "member_n
       else ${employees.id}::text end || '］' end`;
   return new QueryBuilder().select({
     id: employees.id, companyId: employees.companyId, fullName: label.as(`${alias}_display_name`),
-    sortName: employees.fullName, leftAt: teamMemberships.leftAt,
+    role: teamMemberships.role, sortName: employees.fullName, leftAt: teamMemberships.leftAt,
   }).from(teamMemberships)
     .innerJoin(employees, and(
       eq(employees.companyId, teamMemberships.companyId),
