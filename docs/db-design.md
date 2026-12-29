@@ -23,7 +23,8 @@
 | 社員セッション | 検索・登録 | なし |
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番・操作ルール5列・設定の版だけ更新 |
-| 所属・チーム作成権限 | なし | 検索 |
+| 所属 | なし | 検索、チーム・会社・社員IDと役割を登録、役割・加入日時・所属終了日時だけ更新 |
+| チーム作成権限 | なし | 検索 |
 | メンバー個別権限 | なし | 検索・登録・削除 |
 | 管理操作履歴 | なし | 追記のみ |
 | チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`approval_status`・`work_status`・`completed_at`・`archived_at`・`updated_at` だけ更新 |
@@ -195,7 +196,7 @@ erDiagram
 | 承認できる範囲 | `approval_scope` | 区分 | ○ | 初期値は `leaders` |
 | チケットを編集できる範囲 | `edit_scope` | 区分 | ○ | 初期値は `leaders` |
 | 担当済みチケットを引き継げる範囲 | `reassign_scope` | 区分 | ○ | 初期値は `leaders` |
-| 設定の版 | `settings_version` | 整数 | ○ | 初期値1。操作ルールか個別権限が実際に変わる保存で1増加。チケット採番とは独立 |
+| 設定の版 | `settings_version` | 整数 | ○ | 初期値1。操作ルール・個別権限・所属が実際に変わる保存で1増加。チケット採番とは独立 |
 | 最後に使ったチケット番号 | `last_ticket_no` | 整数 | ○ | 起票・申請時に更新。初期値は0 |
 | 作成日時 | `created_at` | 日時 | ○ | チームを作成した時刻 |
 
@@ -216,6 +217,7 @@ erDiagram
 - `(company_id, team_id)` は `teams(company_id, id)`、`(company_id, employee_id)` は `employees(company_id, id)` を参照する。
 - ボードAPIは共通基盤から受け取った会社内部ID・社員内部IDで所属を絞る。個別のボードを開くときはさらにチーム内部IDを指定し、同じ会社・チームの `teams` と結合してチーム名と役割を取得する。
 - チームから外れたら所属終了日時を記録する。起票者や担当者の参照を保持でき、承認待ちの申請もチームに残る。現在の所属は `left_at IS NULL` で判断する。
+- [0020](../platform-api/drizzle/0020_team_membership_grants.sql) でボードAPIに必要な列の登録・更新権限を追加する。[メンバー管理](team-members.md)では所属行を削除せず、再加入時に同じ行の `joined_at` を更新し、`left_at` をNULL、役割を `member` に戻す。除外時と再加入時に当該チーム・社員の個別権限だけを削除する。
 
 ### メンバー個別権限 `team_member_permissions`
 
@@ -346,7 +348,7 @@ erDiagram
 
 ### 管理操作履歴 `admin_events`
 
-[0019](../platform-api/drizzle/0019_team_settings.sql) で[管理操作履歴](../platform-api/db/schema/admin-events.ts)と設定の版を追加した。現時点の記録対象は[操作ルールと個別権限の変更](team-settings.md)。ルール変更は `team_rules_changed`、個別の付与・解除は `permission_granted`・`permission_revoked`。同じ保存のルール変更はまとめて1件、個別権限は社員・操作ごとに1件記録する。ボードAPIは履歴の参照・変更・削除はできない。
+[0019](../platform-api/drizzle/0019_team_settings.sql) で[管理操作履歴](../platform-api/db/schema/admin-events.ts)と設定の版を追加した。[メンバー管理](team-members.md)では新規追加・除外・再加入に `member_added`・`member_removed`・`member_rejoined` を使い、解除した個別権限を変更前の値に保存する。[操作ルールと個別権限の変更](team-settings.md)も記録する。ルール変更は `team_rules_changed`、個別の付与・解除は `permission_granted`・`permission_revoked`。同じ保存のルール変更はまとめて1件、個別権限は社員・操作ごとに1件記録する。ボードAPIは履歴の参照・変更・削除はできない。
 
 | 日本語名 | カラム | 型 | 必須 | キー・用途 |
 | --- | --- | --- | --- | --- |

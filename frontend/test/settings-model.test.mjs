@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { review, reapply, scopeFor } from "../app/teams/[teamId]/settings/settings-model.ts";
+import { review, reapply, restorablePermissions, scopeFor } from "../app/teams/[teamId]/settings/settings-model.ts";
 
 const leader = "11111111-1111-4111-8111-111111111111";
 const first = "22222222-2222-4222-8222-222222222222";
@@ -56,6 +56,13 @@ test("指定者ゼロ・適用外の解除・無変更の差分を区別する",
   assert.equal(result.warnings.length, 0);
   const empty = review(base, { ...draft, rules: { ...base.rules, approvalScope: "selected_members" } });
   assert.ok(empty.lines.some(line => line.text.includes("適用対象") && line.text.includes("リーダーのみ")));
+});
+
+test("再加入した社員への古い権限付与だけを変更案から除く", () => {
+  const previous = { ...base, members: base.members.map(m => ({ ...m, membershipVersion: "1" })) };
+  const latest = { ...previous, members: previous.members.map(m => m.employeeId === first ? { ...m, membershipVersion: "2" } : m) };
+  const permissions = [first, second].map(employeeId => ({ employeeId, code: "archive", granted: true }));
+  assert.deepEqual(restorablePermissions(previous, latest, { permissions }), [permissions[1]]);
 });
 
 test("競合で別の変更を残し、脱退者・昇格者の指定を復元せず、旧版や別の社員の入力を再利用しない", () => {

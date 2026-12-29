@@ -38,7 +38,18 @@ flowchart TD
     Rules -->|他のリーダーと競合| Compare["最新版と変更案を比較"]
     Compare -->|復元または破棄| Rules
     Saved -->|ボードに戻る| Board
-    Settings -.->|今後| Members["メンバー・役割管理"]
+    Settings --> Members["メンバー管理"]
+    Members -->|メンバーを追加| Candidate["自社の未所属社員を選択"]
+    Candidate -->|新規・再加入を確認| Added["一般メンバーとして追加・個別権限なし"]
+    Added --> Members
+    Members -->|在籍者を選択| Work["担当チケット・役割を確認"]
+    Work -->|未着手・作業中あり| Transfer["詳細で必要に応じてアーカイブを解除し引き継ぐ"]
+    Transfer -->|閉じて再取得| Members
+    Work -->|最後のリーダー| Blocked["除外不可"]
+    Work -->|引き継ぎ済み・リーダーが残る| Removed["確認後に所属終了・個別権限解除"]
+    Removed -->|ほかの社員| Members
+    Removed -->|自分| Teams
+    Members -.->|今後| Roles["役割変更・リーダー引き継ぎ"]
 
     Finished -->|チケットを選ぶ| Detail
     Detail -.->|再開したチケットを一覧から外す| Finished

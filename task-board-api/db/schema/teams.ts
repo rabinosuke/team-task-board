@@ -64,7 +64,7 @@ export const teams = pgTable(
     editScope: teamPermissionScope("edit_scope").notNull().default("leaders"),
     reassignScope: teamPermissionScope("reassign_scope").notNull().default("leaders"),
 
-    // 操作ルールと個別権限だけの版。起票による採番とは独立して進める。
+    // 操作ルール・個別権限・所属の共通の版。起票による採番とは独立して進める。
     settingsVersion: integer("settings_version").notNull().default(1),
 
     // このチームで最後に使ったチケット番号。最初は0。

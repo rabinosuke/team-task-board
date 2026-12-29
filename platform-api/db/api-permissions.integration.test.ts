@@ -66,6 +66,20 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ].sort());
   });
 
+  test("所属の新規作成・除外・再加入に必要な列だけ書き込める", async () => {
+    const result = await getDb().$client.query(`
+      SELECT attname, action FROM pg_attribute
+      CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE']) AS action
+      WHERE attrelid = 'public.team_memberships'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege('task_board_api', attrelid, attnum, action)
+      ORDER BY action, attname
+    `);
+    expect(result.rows).toEqual([
+      ...["company_id", "employee_id", "role", "team_id"].map(attname => ({ attname, action: "INSERT" })),
+      ...["joined_at", "left_at", "role"].map(attname => ({ attname, action: "UPDATE" })),
+    ]);
+  });
+
   // 添付資料の読み取り権限を確認する。
   test("ボードAPIは添付の有無・一覧・ダウンロードに必要な列だけを読める", async () => {
 

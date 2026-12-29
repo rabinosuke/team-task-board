@@ -7,14 +7,14 @@ import type { TeamSettings } from "@team-task-board/board-contracts/settings";
 import { TeamRoleBadge } from "@/app/team-role";
 import SettingsFields from "./settings-fields";
 import { requestSettings } from "./settings-api";
-import { describeIssue, reapply, review } from "./settings-model";
+import { describeIssue, reapply, restorablePermissions, review } from "./settings-model";
 
 const primary = "cursor-pointer rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-45";
 const secondary = "cursor-pointer rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium hover:bg-slate-100 disabled:opacity-45 dark:border-slate-600 dark:hover:bg-slate-800";
 type Notice = { message: string; error?: boolean };
 type Recovery = "unknown" | "saved" | "conflict";
 
-export default function SettingsForm({ refreshed }: { refreshed: TeamSettings }) {
+export default function SettingsForm({ data: refreshed }: { data: TeamSettings }) {
   const router = useRouter();
   const [base, setBase] = useState(refreshed);
   const [draft, setDraft] = useState(refreshed);
@@ -89,17 +89,18 @@ export default function SettingsForm({ refreshed }: { refreshed: TeamSettings })
       }
       setBase(latest);
       if (result.status === 409 || (!save && recovery === "unknown")) {
-        const proposed = reapply(latest, change);
+        const permissions = restorablePermissions(base, latest, change);
+        const proposed = reapply(latest, { ...change, permissions });
         const remaining = review(latest, proposed).lines;
-        const removed = change.permissions.some(p => !latest.members.some(m => m.role === "member" && m.employeeId === p.employeeId));
+        const removed = permissions.length !== change.permissions.length;
         if (remaining.length) {
           setDraft(proposed);
           setRecovery("conflict");
           setNotice({ error: true, message: "最新の設定と変更案に差があります。差分を確認してください。" +
-            (removed ? " 現在指定できない社員を除きました。" : "") });
+            (removed ? " 脱退・再加入・役割変更があった社員を変更案から除きました。" : "") });
           return;
         }
-        setNotice(removed ? { error: true, message: "現在指定できない社員を除き、最新版を表示しました。" }
+        setNotice(removed ? { error: true, message: "脱退・再加入・役割変更があった社員を変更案から除き、最新版を表示しました。" }
           : { message: "変更内容はすでに反映されています。" });
       } else {
         setNotice({ message: save ? "チーム設定を保存しました。" : "保存済みの設定を読み込みました。" });
@@ -136,6 +137,10 @@ export default function SettingsForm({ refreshed }: { refreshed: TeamSettings })
         <h1 className="text-2xl font-bold tracking-tight">チーム設定</h1>
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <span className="font-medium wrap-anywhere">{team.name}</span><TeamRoleBadge role={team.role} />
+          <a href={busy ? undefined : `/teams/${team.teamId}/members`} aria-disabled={busy}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 aria-disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800">
+            メンバー管理
+          </a>
         </div>
       </header>
       <form onSubmit={event => {

@@ -20,6 +20,7 @@ export const RULE_KEYS = [
 ] as const;
 export type RuleKey = keyof TeamRules;
 export type SettingsMember = {
+  membershipVersion: string;
   employeeId: string;
   name: string;
   role: TeamRole;
@@ -39,10 +40,10 @@ export type SettingsChange = {
   permissions: PermissionChange[];
 };
 
-function record(value: unknown): value is Record<string, unknown> {
+export function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function isVersion(value: unknown): value is number {
+export function isVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 export function isPermission(code: unknown): code is PermissionCode {
@@ -106,6 +107,7 @@ export function parseSettingsChange(input: unknown): { change: SettingsChange } 
 
 function isMember(value: unknown): value is SettingsMember {
   return record(value) && isUuid(value.employeeId) &&
+    typeof value.membershipVersion === "string" && /^\d+$/.test(value.membershipVersion) &&
     TEAM_ROLES.some(role => role === value.role) &&
     typeof value.name === "string" && value.name.trim() !== "" &&
     Array.isArray(value.permissions) && value.permissions.every(isPermission) &&

@@ -50,6 +50,8 @@ async function seed() {
       await db.query("INSERT INTO team_memberships (team_id,company_id,employee_id,role) VALUES ($1,$2,$3,$4)",
         [team, company, id, code === "leader" || code === "second" ? "leader" : "member"]);
     }
+    await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email,password_hash,activated_at)
+      VALUES ($1,'new','追加確認',$2,$3,now())`, [company, randomUUID() + "@example.test", hash]);
     await seedFormerMember(db, company, team, leader, hash);
     await db.query("COMMIT");
   } catch (error) {

@@ -109,6 +109,14 @@ export function review(base: TeamSettings, draft: TeamSettings) {
   return { change, lines, warnings };
 }
 
+// 同じ社員でも再加入後は以前の変更案を引き継がない。
+export function restorablePermissions(base: TeamSettings, latest: TeamSettings, change: SettingsChange) {
+  const versions = new Map(base.members.map(m => [m.employeeId, m.membershipVersion]));
+  const eligible = new Set(latest.members.filter(m => m.role === "member" &&
+    versions.has(m.employeeId) && versions.get(m.employeeId) === m.membershipVersion).map(m => m.employeeId));
+  return change.permissions.filter(p => eligible.has(p.employeeId));
+}
+
 // 最新版の版番号・メンバー・関係のない変更をそのまま使う。再適用しても自動保存はしない。
 export function reapply(latest: TeamSettings, change: SettingsChange) {
   if (change.expectedViewerEmployeeId !== latest.team.viewerEmployeeId) return latest;

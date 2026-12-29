@@ -30,11 +30,12 @@ export async function readTeamSettings(
   const grants = teamMemberPermissions;
   const rows = await db.select({
     employeeId: names.id, name: names.fullName, role: names.role, code: grants.permissionCode,
+    membershipVersion: names.membershipVersion,
   }).from(names).leftJoin(grants, and(eq(grants.teamId, teamId), eq(grants.employeeId, names.id)))
     .where(isNull(names.leftAt)).orderBy(asc(names.sortName), asc(names.id), asc(grants.permissionCode));
   const members = new Map<string, SettingsMember>();
-  for (const { employeeId, name, role, code } of rows) {
-    const member: SettingsMember = members.get(employeeId) ?? { employeeId, name, role, permissions: [] };
+  for (const { employeeId, name, role, code, membershipVersion } of rows) {
+    const member: SettingsMember = members.get(employeeId) ?? { employeeId, name, role, membershipVersion, permissions: [] };
     if (isPermission(code)) member.permissions.push(code);
     members.set(employeeId, member);
   }
