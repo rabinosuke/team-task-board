@@ -1,5 +1,5 @@
 import { isUuid } from "@team-task-board/validation";
-import { isVersion, readSettings, record, type TeamSettings } from "./settings";
+import { isVersion, readSettings, record, type SettingsMember, type TeamSettings } from "@team-task-board/board-contracts/settings";
 import type { WorkStatus } from "./ticket-base";
 
 export type Candidate = { employeeId: string; name: string; returning: boolean };
@@ -11,9 +11,15 @@ export type HandoffTicket = {
   assigneeEmployeeId: string;
   archived: boolean;
 };
-export type TeamMembers = TeamSettings & { candidates: Candidate[]; handoffs: HandoffTicket[] };
+export type DirectoryMember = SettingsMember & { isActivated: boolean };
+export type TeamMembers = Omit<TeamSettings, "members"> & {
+  members: DirectoryMember[];
+  candidates: Candidate[];
+  handoffs: HandoffTicket[];
+};
+const ACTIONS = ["add", "remove", "promote", "demote"] as const;
 export type MembershipChange = {
-  action: "add" | "remove";
+  action: typeof ACTIONS[number];
   employeeId: string;
   version: number;
   expectedViewerEmployeeId: string;
@@ -21,10 +27,21 @@ export type MembershipChange = {
 
 export function parseMembershipChange(value: unknown): MembershipChange | null {
   if (!record(value) || Object.keys(value).length !== 4) return null;
-  const { action, employeeId, expectedViewerEmployeeId, version } = value;
-  if ((action !== "add" && action !== "remove") || !isUuid(employeeId) ||
+  const { employeeId, expectedViewerEmployeeId, version } = value;
+  const action = ACTIONS.find(item => item === value.action);
+  if (!action || !isUuid(employeeId) ||
     !isUuid(expectedViewerEmployeeId) || !isVersion(version)) return null;
   return { action, employeeId: employeeId.toLowerCase(), expectedViewerEmployeeId: expectedViewerEmployeeId.toLowerCase(), version };
+}
+
+export function isActiveLeader(member: DirectoryMember) {
+  return member.role === "leader" && member.isActivated;
+}
+
+// 旧データに利用開始前のリーダーがいても、後任には数えない。
+export function isLastLeader(members: DirectoryMember[], target: DirectoryMember) {
+  return target.role === "leader" && !members.some(m =>
+    isActiveLeader(m) && m.employeeId !== target.employeeId);
 }
 
 function isCandidate(row: unknown): row is Candidate {
@@ -41,7 +58,11 @@ function isHandoff(row: unknown): row is HandoffTicket {
 
 export function readMembers(value: unknown, teamId: string): TeamMembers {
   const settings = readSettings(value, teamId);
-  const active = new Set(settings.members.map(m => m.employeeId.toLowerCase()));
+  const { members } = settings;
+  if (!members.every((row): row is DirectoryMember => "isActivated" in row && typeof row.isActivated === "boolean")) {
+    throw new Error("社員の利用開始状態を確認できません。");
+  }
+  const active = new Set(members.map(m => m.employeeId.toLowerCase()));
   if (!record(value) || !Array.isArray(value.candidates) || !value.candidates.every(isCandidate) ||
     new Set(value.candidates.map(c => c.employeeId.toLowerCase())).size !== value.candidates.length ||
     value.candidates.some(c => active.has(c.employeeId.toLowerCase())) ||
@@ -50,5 +71,5 @@ export function readMembers(value: unknown, teamId: string): TeamMembers {
     value.handoffs.some(t => !active.has(t.assigneeEmployeeId.toLowerCase()))) {
     throw new Error("メンバー情報の応答形式が正しくありません。");
   }
-  return { ...settings, candidates: value.candidates, handoffs: value.handoffs };
+  return { ...settings, members, candidates: value.candidates, handoffs: value.handoffs };
 }

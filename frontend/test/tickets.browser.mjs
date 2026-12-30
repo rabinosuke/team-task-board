@@ -960,6 +960,7 @@ scenario("メンバーの追加を取り消し、担当を引き継いでから�
   assert.equal((await detail(id)).assigneeEmployeeId, leader);
   await button(dialog, "閉じる").click();
   await page.getByText(/引き継ぎが必要なチケット\s*0件/).waitFor();
+  assert.ok(await page.getByRole("heading", { name: "メンバー管理" }).evaluate(el => el === document.activeElement));
   await remove.click();
   await page.keyboard.press("Escape");
   await remove.click();
@@ -979,13 +980,16 @@ scenario("メンバーの追加を取り消し、担当を引き継いでから�
 
 scenario("除外直前の新規担当を検出し、一般メンバーへのログイン交代で社員一覧を隠す", async ctx => {
   const { page, get, create, member, dialog, root } = ctx;
-  const target = (await get("/members")).members.find(m => m.name === "追加確認");
+  const target = (await get("/members")).candidates.find(m => m.name === "除外競合確認");
+  assert.ok(target);
+  await changeRole(page, root, target.employeeId, "add");
+  assert.ok(!(await get("/members")).handoffs.some(t => t.assigneeEmployeeId === target.employeeId));
   const ordinary = await member();
   await openMemberDirectory(page);
   await ordinary.goto(page.url(), { waitUntil: "networkidle" });
   await ordinary.getByText("チームリーダーのみ設定できます。").waitFor();
   assert.equal((await ordinary.request.get(root + "/members")).status(), 403);
-  await page.getByRole("button", { name: /追加確認/ }).click();
+  await page.getByRole("button", { name: /除外競合確認/ }).click();
   await button(page, "チームから外す").click();
   await create("確定直前に担当", { assigneeEmployeeId: target.employeeId });
   await button(dialog, "除外を確定").click();
@@ -1022,3 +1026,598 @@ scenario("メンバー追加の応答が途切れても再送せず、最新一�
   assert.equal((await get("/members")).version, before.version + 1);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 });
+
+scenario("スマホで担当中のメンバーの役割を往復し、個別権限と申請履歴の範囲を確認する", async ctx => {
+  const { page, get, member, root, dialog, create, detail } = ctx;
+  const person = await member();
+  const employeeId = (await (await person.request.get(root + "/board")).json()).team.viewerEmployeeId;
+  await updateSettings(ctx, { approvalScope: "leaders", editScope: "selected_members" },
+    ["approve", "edit"].map(code => ({ employeeId, code, granted: true })));
+  const ticket = await create("役割変更中の担当", { assigneeEmployeeId: employeeId });
+  const before = await get("/members");
+  const target = before.members.find(m => m.employeeId === employeeId);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMemberDirectory(page);
+  await page.getByRole("button").filter({ hasText: target.name }).click();
+  assert.ok(await button(page, "チームから外す").isDisabled());
+  const promote = button(page, "リーダーに変更");
+  await promote.click();
+  await dialog.getByText(/過去の申請履歴も閲覧できるように/).waitFor();
+  // 同名のどちらが先のテストで割り振りを付与された場合も、各指定を独立に確認する。
+  await dialog.getByText(/起票申請の承認/).waitFor();
+  await dialog.getByText(/チケットの編集/).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await get("/members")).version, before.version);
+  await promote.click();
+  const gate = Promise.withResolvers();
+  let attempts = 0;
+  await page.route("**/api/teams/*/members", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    attempts++;
+    await gate.promise;
+    return route.continue();
+  });
+  await button(dialog, "変更を確定").click();
+  try {
+    await button(dialog, "保存中…").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+    await cancelBack(page);
+    assert.ok(await button(dialog, "保存中…").isDisabled());
+  } finally {
+    gate.resolve();
+  }
+  const demote = button(page, "メンバーに変更");
+  await demote.waitFor();
+  assert.equal((await person.request.get(root + "/settings")).status(), 200);
+  const after = await get("/members");
+  assert.equal(after.version, before.version + 1);
+  assert.deepEqual(after.members.find(m => m.employeeId === employeeId), { ...target, role: "leader" });
+  await demote.click();
+  await dialog.getByText(/申請履歴を閲覧できなく/).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await button(dialog, "変更を確定").click();
+  await promote.waitFor();
+  assert.equal((await person.request.get(root + "/settings")).status(), 403);
+  assert.equal((await detail(ticket)).assigneeEmployeeId, employeeId);
+  assert.equal(attempts, 2);
+  assert.deepEqual(await get("/members"), { ...before, version: before.version + 2 });
+});
+
+scenario("別のリーダーとの競合・役割変更の応答喪失で上書きや自動再送をしない", async ctx => {
+  const { page, member, root, get, dialog } = ctx;
+  const second = await member("second");
+  const before = await get("/members");
+  const target = before.members.find(m => m.name === "副責任者");
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /副責任者/ }).click();
+  const demote = button(page, "メンバーに変更");
+  await demote.click();
+  const saved = await updateSettings({ api: second.request, root }, { selfAssignEnabled: !before.rules.selfAssignEnabled });
+  await button(dialog, "変更を確定").click();
+  await page.getByText(/所属または設定が変わりました/).waitFor();
+  assert.equal((await get("/members")).version, saved.version);
+  let sent = 0;
+  await page.route("**/api/teams/*/members", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    sent++;
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    if (sent === 1) return route.abort("failed");
+    return route.fulfill({ status: 204 });
+  });
+  await demote.click();
+  await button(dialog, "変更を確定").click();
+  await page.getByText(/保存結果を確認できません/).waitFor();
+  await button(page, "リーダーに変更").click();
+  await button(dialog, "変更を確定").click();
+  await demote.waitFor();
+  const latest = await get("/members");
+  assert.equal(sent, 2);
+  assert.equal(latest.version, saved.version + 2);
+  assert.deepEqual(latest.members.find(m => m.employeeId === target.employeeId), target);
+});
+
+scenario("自分をメンバーに戻すとボードへ移り、履歴でも管理画面を開けず、最後の1人は保護される", async ctx => {
+  const { page, member, root, board, dialog } = ctx;
+  const successor = await member("second");
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /自分/ }).click();
+  await button(page, "メンバーに変更").click();
+  await dialog.getByText(/確定後、ボードに戻ります/).waitFor();
+  await button(dialog, "変更を確定").click();
+  await page.waitForURL(board);
+  await button(page, "担当者別").waitFor();
+  assert.equal(await page.getByRole("link", { name: "チーム設定" }).count(), 0);
+  assert.equal((await page.request.get(root + "/members")).status(), 403);
+  await page.goBack();
+  await page.getByText("チームリーダーのみ設定できます。").waitFor();
+  assert.equal(await page.getByRole("combobox").count(), 0);
+  await openMemberDirectory(successor);
+  await successor.getByRole("button", { name: /自分/ }).click();
+  await successor.getByText(/先に別のメンバーをリーダーにしてください/).waitFor();
+  assert.ok(await button(successor, "メンバーに変更").isDisabled());
+  assert.ok(await button(successor, "チームから外す").isDisabled());
+  await successor.getByRole("button", { name: /^責任者/ }).click();
+  await button(successor, "リーダーに変更").click();
+  await button(panel(successor), "変更を確定").click();
+  await successor.getByText("責任者さんをリーダーに変更しました。", { exact: true }).waitFor();
+  assert.equal((await page.request.get(root + "/members")).status(), 200);
+});
+
+async function changeRole(page, root, employeeId, action) {
+  const path = root + "/members";
+  const { version, team } = await (await page.request.get(path)).json();
+  const response = await page.request.patch(path, {
+    data: { version, expectedViewerEmployeeId: team.viewerEmployeeId, employeeId, action },
+  });
+  assert.equal(response.status(), 200);
+}
+
+scenario("引き継ぎ先が利用開始前なら追加だけでき、昇格できない", async ({ page, dialog, get }) => {
+  await openMemberDirectory(page);
+  await button(page, "メンバーを追加").click();
+  await page.getByRole("button", { name: /利用開始待ちの社員/ }).click();
+  await button(page, "チームに追加").click();
+  await button(dialog, "追加を確定").click();
+  const promote = button(page, "リーダーに変更");
+  await promote.waitFor();
+  assert.ok(await promote.isDisabled());
+  await page.getByText(/利用開始後にリーダー/).waitFor();
+  assert.equal((await get("/members")).members.find(m => m.name === "利用開始待ちの社員").role, "member");
+});
+
+scenario("引き継ぎ開始と確定のボタンは重ならず、連続クリックで保存されない", async ({ page, get, dialog }) => {
+  const before = await get("/members");
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /副責任者/ }).click();
+  const start = button(page, "メンバーに変更");
+  for (const [width, height] of [[1280, 500], [768, 520], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await start.scrollIntoViewIfNeeded();
+    const box = await start.boundingBox();
+    await start.click();
+    const confirm = await button(dialog, "変更を確定").boundingBox();
+    // スクロール位置によって縦方向で重なっても、横方向では必ず離す。
+    assert.ok(box.x + box.width <= confirm.x || confirm.x + confirm.width <= box.x);
+    await button(dialog, "キャンセル").click();
+    await start.dblclick();
+    if (await dialog.isVisible()) await button(dialog, "キャンセル").click();
+  }
+  assert.equal((await get("/members")).version, before.version);
+});
+
+scenario("引き継ぎ確認中の権限再取得に失敗しても再試行できる", async ({ page, root, dialog }) => {
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /副責任者/ }).click();
+  await button(page, "メンバーに変更").click();
+  await dialog.waitFor();
+  await page.route(root + "/members", route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const retry = button(page, "再試行");
+  await retry.waitFor();
+  assert.equal(await page.locator('dialog[open][aria-labelledby="member-confirm"]').count(), 0);
+  await retry.click();
+  await button(dialog, "キャンセル").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await button(page, "メンバーに変更").evaluate(el => el === document.activeElement));
+});
+
+scenario("引き継ぎの保存応答待ちに一覧が先に更新されても選択操作を再開しない", async ({ page, get, root, dialog }) => {
+  const before = await get("/members");
+  const target = before.members.find(m => m.name === "副責任者");
+  const gate = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /副責任者/ }).click();
+  await button(page, "メンバーに変更").click();
+  await page.route(root + "/members", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    saved.resolve(response.status());
+    await gate.promise;
+    return route.fulfill({ response });
+  });
+  try {
+    await button(dialog, "変更を確定").click();
+    assert.equal(await saved.promise, 200);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByRole("button", { name: /副責任者.*メンバー/, includeHidden: true }).waitFor({ state: "attached" });
+    assert.ok(await button(dialog, "保存中…").isVisible());
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+  } finally {
+    gate.resolve();
+    await dialog.waitFor({ state: "hidden" });
+    await changeRole(page, root, target.employeeId, "promote");
+  }
+});
+
+scenario("引き継ぎの成功表示は別のリーダーが役割を戻したら消える", async ({ page, root, get, dialog, member }) => {
+  const second = await member("second");
+  const target = (await get("/members")).members.find(m => m.role === "member" && m.isActivated);
+  await openMemberDirectory(page);
+  await page.getByRole("button").filter({ hasText: target.name }).click();
+  await button(page, "リーダーに変更").click();
+  await button(dialog, "変更を確定").click();
+  const notice = page.getByText(/さんをリーダーに変更しました。/);
+  await notice.waitFor();
+  await changeRole(second, root, target.employeeId, "demote");
+  await button(page, "一覧を更新").click();
+  await button(page, "リーダーに変更").waitFor();
+  assert.equal(await notice.count(), 0);
+});
+
+scenario("引き継ぎで自分の変更前に通信が切れたら、リーダーのまま保存結果を確認する", async ({ page, root, get, dialog }) => {
+  const before = await get("/members");
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /自分/ }).click();
+  await button(page, "メンバーに変更").click();
+  let sent = 0;
+  await page.route(root + "/members", route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    sent++;
+    return route.abort("failed");
+  });
+  await button(dialog, "変更を確定").click();
+  await page.getByText(/保存結果を確認できません/).waitFor();
+  assert.equal(sent, 1);
+  assert.deepEqual(await get("/members"), before);
+});
+
+scenario("引き継ぎで自分を変更した後に応答が途切れても再送せずボードへ戻る", async ({ page, root, board, dialog, get, member }) => {
+  const second = await member("second");
+  const viewer = (await get("/members")).team.viewerEmployeeId;
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /自分/ }).click();
+  await button(page, "メンバーに変更").click();
+  let sent = 0;
+  await page.route(root + "/members", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    sent++;
+    const response = await route.fetch();
+    assert.equal(response.status(), 204);
+    return route.abort("failed");
+  });
+  try {
+    await button(dialog, "変更を確定").click();
+    await page.waitForURL(board);
+    await button(page, "担当者別").waitFor();
+    assert.equal(sent, 1);
+    assert.equal((await get("/board")).team.role, "member");
+  } finally {
+    await changeRole(second, root, viewer, "promote");
+  }
+});
+
+scenario("引き継ぎの確認中に別のリーダーが変更すると見出しにフォーカスが戻る", async ({ page, root, dialog, member, get }) => {
+  const second = await member("second");
+  const target = (await get("/members")).members.find(m => m.role === "member" && m.isActivated);
+  await openMemberDirectory(page);
+  await page.getByRole("button").filter({ hasText: target.name }).click();
+  await button(page, "リーダーに変更").click();
+  await dialog.waitFor();
+  await changeRole(second, root, target.employeeId, "promote");
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText(/一覧が変わりました/).waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.ok(await page.getByRole("heading", { name: "メンバー管理" }).evaluate(el => el === document.activeElement));
+  } finally {
+    await changeRole(second, root, target.employeeId, "demote");
+  }
+});
+
+scenario("引き継ぎで旧データの未開始リーダーを総数と利用開始済みに分ける", async ({ page, root, get }) => {
+  const before = await get("/members");
+  const members = before.members.map(m => m.name === "副責任者" ? { ...m, isActivated: false } : m);
+  await openMemberDirectory(page);
+  await page.getByText(/リーダー 2人/, { exact: false }).waitFor();
+  await page.route(root + "/members", route => route.fulfill({ json: { ...before, members } }), { times: 1 });
+  await button(page, "一覧を更新").click();
+  await page.getByRole("button", { name: /副責任者.*利用開始前/ }).waitFor();
+  assert.match(await page.locator("header").innerText(), /リーダー 2人（利用開始済み1人）/);
+  await page.getByRole("button", { name: /自分/ }).click();
+  assert.ok(await button(page, "メンバーに変更").isDisabled());
+  assert.ok(await button(page, "チームから外す").isDisabled());
+});
+
+for (const [code, role] of [["second", "別のリーダー"], ["one", "一般メンバー"]]) {
+  scenario("引き継ぎで社員交代の再確認中に前の社員の204が届いても移動しない（" + role + "）", async ({ page, root, member, get, dialog }) => {
+    const second = await member("second");
+    const before = await get("/members");
+    const viewer = before.team.viewerEmployeeId;
+    await openMemberDirectory(page);
+    const directory = page.url();
+    await page.getByRole("button", { name: /自分/ }).click();
+    await button(page, "メンバーに変更").click();
+    const committed = Promise.withResolvers();
+    const releaseSave = Promise.withResolvers();
+    const checking = Promise.withResolvers();
+    const releaseRead = Promise.withResolvers();
+    await page.route(root + "/members", async route => {
+      const response = await route.fetch();
+      if (route.request().method() === "PATCH") {
+        committed.resolve(response.status());
+        await releaseSave.promise;
+      } else {
+        checking.resolve(response.status());
+        await releaseRead.promise;
+      }
+      await route.fulfill({ response }).catch(() => {}); // 新しい確認で古いGETが中止されることがある。
+    });
+    try {
+      await button(dialog, "変更を確定").click();
+      assert.equal(await committed.promise, 204);
+      const tab = await page.context().newPage();
+      await signIn(tab, code);
+      await page.bringToFront();
+      assert.equal(await checking.promise, code === "second" ? 200 : 403);
+      await page.getByText(/チーム設定の閲覧権限を確認中/).waitFor();
+      const saved = page.waitForResponse(r => r.url() === root + "/members" && r.request().method() === "PATCH");
+      releaseSave.resolve();
+      await saved;
+      // 先着した204を処理し終えてから新しい本人の確認を完了させる。
+      await page.locator("a[aria-disabled=true]").waitFor({ state: "detached" });
+      releaseRead.resolve();
+      if (code === "second") await page.getByRole("button", { name: /副責任者.*自分/ }).waitFor();
+      else await page.getByText("チームリーダーのみ設定できます。").waitFor();
+      assert.equal(page.url(), directory);
+      assert.equal(await dialog.count(), 0);
+      assert.notEqual((await get("/board")).team.viewerEmployeeId, viewer);
+    } finally {
+      releaseSave.resolve();
+      releaseRead.resolve();
+      await changeRole(second, root, viewer, "promote");
+    }
+  });
+}
+
+for (const timing of ["応答喪失", "404が先着", "通常の204", "本人ID欠落後に再試行"]) {
+  scenario("自己脱退の保存後は再送せずチーム一覧へ戻る（" + timing + "）", async ({ page, member, root, get }) => {
+    const id = (await get("/members")).candidates.find(m => m.name === "脱退確認").employeeId;
+    await changeRole(page, root, id, "add");
+    await changeRole(page, root, id, "promote");
+    const self = await member("leaver");
+    const before = await get("/members");
+    assert.ok(!before.handoffs.some(ticket => ticket.assigneeEmployeeId === id));
+    await openMemberDirectory(self);
+    await self.getByRole("button", { name: /自分/ }).click();
+    await button(self, "チームから外す").click();
+    const committed = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    let sent = 0;
+    if (timing === "本人ID欠落後に再試行") {
+      await self.route(base + "/api/teams", route => route.fulfill({
+        json: { teams: [], permissions: { isCompanyAdmin: false, canCreateTeam: false } },
+      }), { times: 1 });
+    }
+    await self.route(root + "/members", async route => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      sent++;
+      const response = await route.fetch();
+      committed.resolve(response.status());
+      if (timing === "応答喪失") return route.abort("failed");
+      if (timing === "404が先着") await gate.promise;
+      await route.fulfill({ response }).catch(() => {}); // 脱退を先に確認して移動した場合は送信先が既に閉じている。
+    });
+    try {
+      await button(panel(self), "除外を確定").click();
+      assert.equal(await committed.promise, 204);
+      if (timing === "404が先着") {
+        const check = self.waitForResponse(r => r.url() === root + "/members" && r.request().method() === "GET");
+        await self.evaluate(() => window.dispatchEvent(new Event("focus")));
+        assert.equal((await check).status(), 404); // PATCHを保留したまま所属の確認だけで移動できる。
+      }
+      if (timing === "本人ID欠落後に再試行") {
+        await button(self, "再試行").waitFor();
+        assert.match(self.url(), /\/members$/);
+        await button(self, "再試行").click();
+      }
+      await self.waitForURL(base + "/");
+      await self.getByRole("heading", { name: "チーム一覧" }).waitFor();
+      assert.equal(sent, 1);
+      assert.equal((await get("/members")).version, before.version + 1);
+      assert.equal((await self.request.get(root + "/members")).status(), 404);
+      const current = await (await self.request.get(base + "/api/teams")).json();
+      assert.equal(current.viewerEmployeeId, id);
+      assert.deepEqual(current.teams, []);
+    } finally {
+      gate.resolve();
+      if ((await get("/members")).members.some(m => m.employeeId === id)) {
+        await changeRole(page, root, id, "remove");
+      }
+    }
+  });
+}
+
+scenario("同じ版の再取得で分かった担当を遅い役割変更応答で消さない", async ({ page, get, root, dialog, create }) => {
+  const target = (await get("/members")).members.find(m => m.name === "副責任者");
+  const release = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /副責任者/ }).click();
+  await button(page, "メンバーに変更").click();
+  await page.route(root + "/members", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    saved.resolve(response);
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await button(dialog, "変更を確定").click();
+    const response = await saved.promise;
+    assert.equal(response.status(), 200);
+    const title = "保存応答を待つ間に割り当て";
+    const id = await create(title, { assigneeEmployeeId: target.employeeId });
+    const latest = await get("/members");
+    assert.equal(latest.version, (await response.json()).version);
+    assert.ok(latest.handoffs.some(t => t.id === id));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const ticket = page.getByText(title, { exact: true });
+    await ticket.waitFor({ state: "attached" });
+    release.resolve();
+    await button(page, "リーダーに変更").waitFor();
+    assert.ok(await ticket.isVisible());
+    assert.ok(await button(page, "チームから外す").isDisabled());
+  } finally {
+    release.resolve();
+    if ((await get("/members")).members.find(m => m.employeeId === target.employeeId).role === "member") {
+      await changeRole(page, root, target.employeeId, "promote");
+    }
+  }
+});
+
+scenario("自己降格後の403と所属確認の間に再昇格したら管理画面を読み直す", async ({ page, get, root, dialog, member }) => {
+  const second = await member("second");
+  const viewer = (await get("/members")).team.viewerEmployeeId;
+  await openMemberDirectory(page);
+  const directory = page.url();
+  await page.getByRole("button", { name: /自分/ }).click();
+  await button(page, "メンバーに変更").click();
+  const statuses = [];
+  let saves = 0;
+  await page.route(root + "/members", async route => {
+    const response = await route.fetch();
+    if (route.request().method() === "GET") statuses.push(response.status());
+    else saves++;
+    await route.fulfill({ response });
+  });
+  await page.route(base + "/api/teams", async route => {
+    await changeRole(second, root, viewer, "promote");
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await button(dialog, "変更を確定").click();
+    await dialog.waitFor({ state: "hidden" });
+    await button(page, "一覧を更新").or(page.getByText(/チームリーダーのみ設定できます/)).waitFor();
+    assert.deepEqual(statuses, [403, 200]);
+    assert.equal(saves, 1);
+    assert.equal(page.url(), directory);
+    assert.ok(await button(page, "一覧を更新").isVisible());
+  } finally {
+    const current = await (await second.request.get(root + "/members")).json();
+    if (current.members.find(m => m.employeeId === viewer).role === "member") {
+      await changeRole(second, root, viewer, "promote");
+    }
+  }
+});
+
+scenario("引き継ぎ詳細は再試行と遅い一覧更新の後にもフォーカスを戻す", async ({ page, get, root, create, dialog }) => {
+  const viewer = (await get("/members")).team.viewerEmployeeId;
+  const title = "詳細を閉じたときの確認";
+  await create(title, { assigneeEmployeeId: viewer });
+  await openMemberDirectory(page);
+  await page.getByRole("button", { name: /自分/ }).click();
+  const opener = page.getByRole("button").filter({ hasText: title });
+  await opener.click();
+  await dialog.getByRole("heading", { name: title }).waitFor();
+  await page.route(root + "/members", route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(page, "再試行").click();
+  await dialog.getByRole("heading", { name: title }).waitFor();
+  const focusedInside = await dialog.evaluate(el => el.contains(document.activeElement));
+
+  const release = Promise.withResolvers();
+  await page.route(root + "/members", async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await button(dialog, "閉じる").click();
+    await page.getByText(/チーム設定の閲覧権限を確認中/).waitFor();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  } finally {
+    release.resolve();
+  }
+  await opener.waitFor();
+  assert.ok(await opener.evaluate(el => el === document.activeElement));
+  assert.ok(focusedInside);
+});
+
+scenario("役割変更後は開いたままのチケット詳細と申請詳細にも現在の権限を反映する", async ctx => {
+  const { page, root, member, dialog, board, get, create, open, detail } = ctx;
+  const second = await member("second");
+  const applicant = await member("one");
+  const viewer = (await get("/members")).team.viewerEmployeeId;
+  const original = (await get("/settings")).rules;
+  // 降格後も承認は可能。割り振りと編集、アーカイブはリーダーの間だけ許可する。
+  await updateSettings(ctx, { approvalScope: "all_members", editScope: "leaders", creationMode: "approval_required" });
+  const title = "権限の再表示テスト";
+  const ticket = await create(title);
+  const result = await applicant.request.post(root + "/tickets", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    multipart: { title: "申請詳細の再表示", expectedMode: "request" },
+  });
+  assert.equal(result.status(), 201);
+  const request = (await result.json()).ticket;
+  await open(title);
+  const requests = await page.context().newPage();
+  requests.setDefaultTimeout(12000);
+  await requests.goto(board.replace(/board$/, "requests"), { waitUntil: "networkidle" });
+  await button(requests, "申請詳細の再表示").click();
+  const approval = panel(requests);
+  const select = approval.locator("select");
+  await select.waitFor();
+  const controls = async () => [
+    await button(dialog, "編集").isVisible(),
+    await button(dialog, "アーカイブする").isVisible(),
+    await select.isVisible(),
+  ];
+  assert.deepEqual(await controls(), [true, true, true]);
+  const tab = await page.context().newPage();
+  try {
+    for (const role of ["member", "leader"]) {
+      const leader = role === "leader";
+      await changeRole(second, root, viewer, leader ? "promote" : "demote");
+      await signIn(tab, "leader");
+      await page.bringToFront();
+      for (const view of [page, requests]) {
+        await view.getByText(leader ? "リーダー" : "メンバー", { exact: true }).first().waitFor();
+      }
+      await dialog.getByRole("heading", { name: title, exact: true }).waitFor();
+      await button(approval, "承認する").waitFor();
+      const now = await detail(ticket);
+      const pending = (await get("/requests/" + request.id)).request;
+      assert.equal(pending.canReview, true);
+      assert.deepEqual([now.canEdit, now.canArchive, pending.assigneeOptions.length > 0], [leader, leader, leader]);
+      assert.deepEqual(await controls(), [leader, leader, leader]);
+    }
+  } finally {
+    if ((await get("/board")).team.role === "member") await changeRole(second, root, viewer, "promote");
+    await updateSettings(ctx, original);
+  }
+});
+
+for (const [source, label] of [["completed", "完了済み"], ["archived", "アーカイブ"]]) {
+  scenario(label + "一覧で開いた詳細も役割変更後に更新する", async ({ page, board, root, api, member, dialog, get, create, detail }) => {
+    const second = await member("second");
+    const viewer = (await get("/members")).team.viewerEmployeeId;
+    const title = label + "詳細の役割確認";
+    const id = await create(title);
+    const archived = source === "archived";
+    const url = root + "/tickets/" + id;
+    const result = archived
+      ? await api.patch(url + "/archive", { data: { action: "archive", expectedArchivedAt: null } })
+      : await api.patch(url + "/status", { data: { expectedWorkStatus: "todo", expectedAssigneeEmployeeId: null, workStatus: "done" } });
+    assert.equal(result.status(), 200);
+    await page.goto(board.replace(/board$/, source), { waitUntil: "networkidle" });
+    await button(page, title).click();
+    const action = button(dialog, archived ? "アーカイブを解除する" : "アーカイブする");
+    await action.waitFor();
+    try {
+      await changeRole(second, root, viewer, "demote");
+      const tab = await page.context().newPage();
+      await signIn(tab, "leader");
+      await page.bringToFront();
+      await page.getByText("メンバー", { exact: true }).first().waitFor();
+      await dialog.getByRole("heading", { name: title, exact: true }).waitFor();
+      assert.equal((await detail(id)).canArchive, false);
+      assert.equal(await action.count(), 0);
+    } finally {
+      await changeRole(second, root, viewer, "promote");
+    }
+  });
+}

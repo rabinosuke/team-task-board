@@ -11,6 +11,7 @@ export type TicketDetailPanelProps = {
   boardTicket?: BoardTicket;
   viewerEmployeeId: string;
   source?: "board" | "completed" | "archived";
+  visible?: boolean;
   filter: AssigneeFilter;
   statusLabels: Record<string, string>;
   onClose: () => void;
@@ -25,7 +26,7 @@ type DetailState =
 
 // 画面全体で1つのパネルを持ち、ステータス変更で行が移動・消失しても詳細を保つ。
 export function useTicketDetail({
-  teamId, ticketId, boardTicket, viewerEmployeeId, source = "board", filter, statusLabels,
+  teamId, ticketId, boardTicket, viewerEmployeeId, source = "board", visible = true, filter, statusLabels,
 }: TicketDetailPanelProps) {
   const router = useRouter();
   const panelRef = useRef<HTMLDialogElement>(null);
@@ -49,6 +50,12 @@ export function useTicketDetail({
       panel?.close();
     };
   }, [teamId, ticketId]);
+
+  // メンバー管理で権限の再確認が終わったら、隠していた詳細内で操作を再開できるようにする。
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (visible && panel?.open && !panel.contains(document.activeElement)) panel.focus();
+  }, [visible]);
 
   // 初期表示はIDがないので通信しない。カードを選んだときと再試行時だけ取得する。
   useEffect(() => {

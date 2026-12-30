@@ -89,7 +89,9 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
           </ul>
         )}
       </section>
-      {selected && <RequestPanel key={selected} viewerEmployeeId={team.viewerEmployeeId} teamId={team.teamId} id={selected} onClose={close} />}
+      {/* 承認権限が残っても割り振りの可否は役割で変わる。 */}
+      {selected && <RequestPanel key={`${selected}/${team.role}`} viewerEmployeeId={team.viewerEmployeeId}
+        teamId={team.teamId} id={selected} onClose={close} />}
     </>
   );
 }

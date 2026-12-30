@@ -30,7 +30,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       FROM pg_class t
       CROSS JOIN (VALUES ('test_app'), ('task_board_api')) AS u(name)
       CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS action
-      WHERE t.relnamespace = 'public'::regnamespace AND t.relkind = 'r'
+      WHERE t.relnamespace = 'public'::regnamespace AND t.relkind IN ('r', 'v')
         AND has_table_privilege(u.name, t.oid, action)
     `);
 
@@ -49,6 +49,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       ["test_app", "employee_sessions", "INSERT"],
 
       // ボードAPIの既存の権限。
+      ["task_board_api", "employee_activation", "SELECT"],
       ["task_board_api", "team_creation_grants", "SELECT"],
       ["task_board_api", "teams", "SELECT"],
       ["task_board_api", "team_memberships", "SELECT"],
@@ -198,6 +199,15 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
 
     // 読み取れるテーブルが0件であることを確認する。
     expect(result.rows).toEqual([]);
+  });
+
+  test("利用開始のビューは社員ID・会社IDと判定結果しか公開しない", async () => {
+    const result = await getDb().$client.query(`
+      SELECT attname FROM pg_attribute
+      WHERE attrelid = 'public.employee_activation'::regclass AND attnum > 0 AND NOT attisdropped
+      ORDER BY attname
+    `);
+    expect(result.rows.map(row => row.attname)).toEqual(["company_id", "employee_id", "is_activated"]);
   });
 
   test("ボードAPIは社員マスタのID・会社ID・氏名だけを読み取れる", async () => {

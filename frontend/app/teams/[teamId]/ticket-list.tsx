@@ -101,7 +101,7 @@ export default function TicketList({ team, tickets, source }: Props) {
       )}
 
       <TicketDetailPanel
-        key={selectedId}
+        key={`${selectedId}/${team.role}`}
         source={source}
         teamId={team.teamId}
         ticketId={selectedId}

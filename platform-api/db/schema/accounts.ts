@@ -1,4 +1,4 @@
-import { boolean, foreignKey, pgTable, text, timestamp, unique, uuid, type ForeignKeyBuilder } from "drizzle-orm/pg-core";
+import { boolean, foreignKey, pgTable, pgView, text, timestamp, unique, uuid, type ForeignKeyBuilder } from "drizzle-orm/pg-core";
 
 // SaaS運営者を1人につき1行保存するテーブル。
 export const operators = pgTable("operators", {
@@ -90,3 +90,10 @@ export const employees = pgTable(
     unique().on(table.companyId, table.id),
   ],
 );
+
+// 0021で作成する読み取り専用の窓口。ボードは認証用の列を参照しない。
+export const employeeActivation = pgView("employee_activation", {
+  companyId: uuid("company_id").notNull(),
+  employeeId: uuid("employee_id").notNull(),
+  isActivated: boolean("is_activated").notNull(),
+}).existing();

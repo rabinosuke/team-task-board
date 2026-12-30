@@ -1,39 +1,47 @@
 import type { CurrentEmployee } from "@team-task-board/contracts/auth";
 import type { TeamSummary } from "@team-task-board/board-contracts/teams";
+import { getDb } from "@team-task-board/db-client";
+import { readSnapshot } from "../db/read-snapshot";
 import { isUuid } from "@team-task-board/validation";
 import { NextResponse, type NextRequest } from "next/server";
 import { withEmployeeSession } from "../platform/with-employee-session";
 import { findTeamForEmployee } from "./list-teams-for-employee";
 
-// チーム・ボード・チケット・添付の操作に共通する所属確認。
+type Params = Promise<{ teamId: string }>;
+type Reader = Pick<ReturnType<typeof getDb>, "select">;
+
+// 更新・添付取得などの入口。更新時は各処理のロック取得後にも権限を検査する。
 export function withTeamAccess<T>(
-  request: NextRequest,
-  params: Promise<{ teamId: string }>,
-  resourceName: string,
+  request: NextRequest, params: Params, resourceName: string,
+  load: (employee: CurrentEmployee, team: TeamSummary) => T | null | Promise<T | null>,
+  notFoundMessage?: string,
+) {
+  return teamResponse<T>(request, params, resourceName, async (employee, teamId) => {
+    const team = await findTeamForEmployee(employee, teamId);
+    return team ? load(employee, team) : null;
+  }, notFoundMessage);
+}
 
-  // 所属を確認した後に実行する処理。
-  load: (employee: CurrentEmployee, team: TeamSummary) =>
-    T | null | Promise<T | null>,
+// 役割と、その役割で可能な操作を同時に返す一覧は、所属確認から同じ時点で読む。
+export function withTeamSnapshot<T>(
+  request: NextRequest, params: Params, resourceName: string,
+  load: (employee: CurrentEmployee, team: TeamSummary, db: Reader) => Promise<T | null>,
+) {
+  return teamResponse<T>(request, params, resourceName, (employee, teamId) =>
+    getDb().transaction(async tx => {
+      const team = await findTeamForEmployee(employee, teamId, tx);
+      return team ? load(employee, team, tx) : null;
+    }, readSnapshot));
+}
 
-  // 404の場合に表示するメッセージ。
-  // 省略した場合は従来のメッセージを使う。
+function teamResponse<T>(
+  request: NextRequest, params: Params, resourceName: string,
+  load: (employee: CurrentEmployee, teamId: string) => Promise<T | null>,
   notFoundMessage = "チームが見つかりません。",
 ) {
-  // ログイン中の社員を確認する。
-  return withEmployeeSession(request, resourceName, async (employee) => {
-
-    // URLからチームIDを取得する。
+  return withEmployeeSession(request, resourceName, async employee => {
     const { teamId } = await params;
-
-    // UUIDの形式とチームへの所属を確認する。
-    const team = isUuid(teamId)
-      ? await findTeamForEmployee(employee, teamId)
-      : null;
-
-    // 所属している場合だけデータを取得する。
-    const result = team
-      ? await load(employee, team)
-      : null;
+    const result = isUuid(teamId) ? await load(employee, teamId) : null;
 
     // 所属を確認できない場合や取得対象がない場合。
     if (result === null) {

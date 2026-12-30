@@ -13,6 +13,7 @@ export function GET(request: NextRequest) {
     ]);
 
     return NextResponse.json({
+      viewerEmployeeId: employee.employeeId,
       teams,
       permissions: {
         isCompanyAdmin: employee.isCompanyAdmin,

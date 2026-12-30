@@ -5,6 +5,12 @@ import { findTeamForEmployee } from "../../../../../teams/list-teams-for-employe
 import { listTicketsForBoard } from "../../../../../tickets/list-tickets-for-board";
 import { GET } from "./route";
 
+// 同じ読み取り接続を所属・権限・チケットに渡すことを検査する。
+const snapshot = vi.hoisted(() => ({ select: vi.fn() }));
+vi.mock("@team-task-board/db-client", () => ({
+  getDb: () => ({ transaction: (read: (db: typeof snapshot) => unknown) => read(snapshot) }),
+}));
+
 // 起票権限を取得する関数をテスト用に置き換える。
 vi.mock("../../../../../teams/get-ticket-permissions", () => ({
   getTicketPermissions: vi.fn(),
@@ -129,9 +135,9 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
     new URL("http://platform-api:3000/internal/employee-session"),
     expect.objectContaining({ headers: { Cookie: "task_board_employee_session=sample" } }),
   );
-  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId);
-  expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId);
-  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId);
+  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
+  expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
   expect(response.status).toBe(200);
   expect(listTicketsForBoard).toHaveBeenCalledTimes(1);
   expect(await response.json()).toEqual({
@@ -194,9 +200,9 @@ test("所属確認でDB障害が発生した場合は503を返し、チケット
 test("URLの大文字UUIDは所属確認で取得したチームのIDに揃えて検索する", async () => {
   const response = await openBoard(team.teamId.toUpperCase());
   expect(response.status).toBe(200);
-  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId.toUpperCase());
-  expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId);
-  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId);
+  expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId.toUpperCase(), snapshot);
+  expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
 });
 
 // 最初の所属確認の後、権限を調べる時点でチームを外れていた場合。

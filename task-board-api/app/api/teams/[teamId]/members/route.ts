@@ -28,11 +28,15 @@ export function PATCH(request: NextRequest, { params }: Context) {
       case "missing": return null;
       case "forbidden": return forbidden();
       case "invalid": return NextResponse.json({ message: "追加候補から選択してください。" }, { status: 400 });
+      case "inactive": return NextResponse.json({ message: "利用開始後にリーダーに変更できます。" }, { status: 409 });
       case "last-leader": return NextResponse.json({ message: "先に別のメンバーをリーダーにしてください。" }, { status: 409 });
       case "handoff": return NextResponse.json({ message: "担当チケットを引き継いでください。" }, { status: 409 });
       case "conflict": return NextResponse.json({ message: "所属または設定が変わりました。最新の一覧を確認してください。" }, { status: 409 });
       case "saved":
-        if (input.action === "remove" && input.employeeId === employee.employeeId) return new NextResponse(null, { status: 204 });
+        // 自分の管理権限を失った後は社員一覧を返さない。
+        if ((input.action === "remove" || input.action === "demote") && input.employeeId === employee.employeeId) {
+          return new NextResponse(null, { status: 204 });
+        }
         return changeResponse("saved", async () => {
           const latest = await getTeamMembers(employee, team.teamId);
           return latest === "forbidden" ? null : latest;

@@ -54,12 +54,13 @@ export function revisionAccess(employee: EmployeeIdentity, teamId: string, id: s
   }, readSnapshot);
 }
 
-export function listRequests(employee: EmployeeIdentity, teamId: string) {
-  return getDb().transaction(async db => {
+export function listRequests(employee: EmployeeIdentity, teamId: string, reader?: Reader) {
+  async function read(db: Reader) {
     const access = await requestAccess(db, employee, teamId);
     if (!access) return null;
     return { canReview: access.canReview, requests: (await summaries(db, access)).map(summary) };
-  }, readSnapshot);
+  }
+  return reader ? read(reader) : getDb().transaction(read, readSnapshot);
 }
 
 async function history(db: Reader, employee: EmployeeIdentity, teamId: string, ticketId: string) {

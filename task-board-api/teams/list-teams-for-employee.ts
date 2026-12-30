@@ -5,10 +5,10 @@ import { getDb } from "@team-task-board/db-client";
 import { teamMemberships, teams } from "../db/schema/teams";
 import { activeMembershipCondition } from "./active-membership";
 
-// 一覧と詳細で共通して使う、現在の所属チームの検索。
-function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: string) {
-  const db = getDb();
+type Reader = Pick<ReturnType<typeof getDb>, "select">;
 
+// 一覧と詳細で共通して使う、現在の所属チームの検索。
+function selectActiveTeamsForEmployee(db: Reader, employee: EmployeeIdentity, teamId?: string) {
   return db
     .select({
       teamId: teams.id,
@@ -35,7 +35,7 @@ function selectActiveTeamsForEmployee(employee: EmployeeIdentity, teamId?: strin
 
 // 一覧画面用。同名チームの並び順も一定にする。
 export async function listTeamsForEmployee(employee: EmployeeIdentity): Promise<TeamSummary[]> {
-  return selectActiveTeamsForEmployee(employee).orderBy(
+  return selectActiveTeamsForEmployee(getDb(), employee).orderBy(
     asc(teams.name),
     asc(teams.id),
   );
@@ -45,7 +45,8 @@ export async function listTeamsForEmployee(employee: EmployeeIdentity): Promise<
 export async function findTeamForEmployee(
   employee: EmployeeIdentity,
   teamId: string,
+  db: Reader = getDb(),
 ): Promise<TeamSummary | null> {
-  const [team] = await selectActiveTeamsForEmployee(employee, teamId).limit(1);
+  const [team] = await selectActiveTeamsForEmployee(db, employee, teamId).limit(1);
   return team ?? null;
 }

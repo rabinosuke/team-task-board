@@ -30,9 +30,8 @@ import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
 export async function listTicketsForBoard(
   employee: EmployeeIdentity, // ログイン社員の会社IDと社員ID
   teamId: string,            // 画面で選択したチームID
+  db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
 ): Promise<BoardTicket[]> {
-  // 共通部品からDB操作用のDrizzleを取得する。
-  const db = getDb();
   const conditions = ticketQueryConditions(employee, teamId);
 
   const ticketQuery = db

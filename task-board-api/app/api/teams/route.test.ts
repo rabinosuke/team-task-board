@@ -59,6 +59,7 @@ test("所属0件でもチーム作成権限を返す", async () => {
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json()).toEqual({
     teams: [],
+    viewerEmployeeId: employee.employeeId,
     permissions: { isCompanyAdmin: false, canCreateTeam: true },
   });
   expect(getCurrentEmployee).toHaveBeenCalledTimes(1);
@@ -71,6 +72,7 @@ test("会社管理者やチームリーダーでも作成権限を自動付与�
   vi.mocked(listTeamsForEmployee).mockResolvedValue([team]);
   expect(await (await getTeams(request)).json()).toEqual({
     teams: [team],
+    viewerEmployeeId: employee.employeeId,
     permissions: { isCompanyAdmin: true, canCreateTeam: false },
   });
 });

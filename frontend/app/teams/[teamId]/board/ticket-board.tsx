@@ -263,8 +263,9 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
         </div>
       )}
 
+      {/* 同じ本人でも役割が変わったら、選択と起票入力を残して詳細の操作権限を取り直す。 */}
       <TicketDetailPanel
-        key={selectedId}
+        key={`${selectedId}/${team.role}`}
         boardTicket={columns.flatMap(column => column.tickets).find(ticket => ticket.id === selectedId)}
         teamId={team.teamId}
         ticketId={selectedId}

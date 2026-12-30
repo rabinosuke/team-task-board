@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import TeamScreen from "./team-screen";
 import TeamViewError from "./team-view-error";
 import { TeamRoleBadge } from "@/app/team-role";
 import { getArchivedTickets, getCompletedTickets } from "@/lib/task-board/teams-api";
@@ -23,19 +24,21 @@ async function TicketListContent({ params, source }: Props) {
 
   const { team } = result;
   return (
-    <main className="mx-auto w-full max-w-4xl px-5 py-8">
-      <Link href={`/teams/${team.teamId}/board`} prefetch={false} className="text-sm underline underline-offset-4">
-        ボードに戻る
-      </Link>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <p className="min-w-0 font-medium wrap-anywhere">{team.name}</p>
-        <TeamRoleBadge role={team.role} />
-      </div>
-      <TicketList
-        key={`${source}-${team.teamId}-${team.viewerEmployeeId}`}
-        source={source}
-        {...result}
-      />
-    </main>
+    <TeamScreen>
+      <main className="mx-auto w-full max-w-4xl px-5 py-8">
+        <Link href={`/teams/${team.teamId}/board`} prefetch={false} className="text-sm underline underline-offset-4">
+          ボードに戻る
+        </Link>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <p className="min-w-0 font-medium wrap-anywhere">{team.name}</p>
+          <TeamRoleBadge role={team.role} />
+        </div>
+        <TicketList
+          key={`${source}-${team.teamId}-${team.viewerEmployeeId}`}
+          source={source}
+          {...result}
+        />
+      </main>
+    </TeamScreen>
   );
 }

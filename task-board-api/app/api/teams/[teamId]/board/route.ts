@@ -5,7 +5,7 @@ import { getTicketPermissions } from "../../../../../teams/get-ticket-permission
 // ① 担当者候補を取得する関数を読み込む。
 import { listAssigneeOptions } from "../../../../../teams/list-assignee-options";
 
-import { withTeamAccess } from "../../../../../teams/with-team-access";
+import { withTeamSnapshot } from "../../../../../teams/with-team-access";
 import { buildBoardColumns } from "../../../../../tickets/build-board-columns";
 import { listTicketsForBoard } from "../../../../../tickets/list-tickets-for-board";
 
@@ -15,16 +15,17 @@ export function GET(
   { params }: { params: Promise<{ teamId: string }> },
 ) {
   // ログイン確認・チーム所属確認を実行する。
-  return withTeamAccess<BoardResponse>(
+  return withTeamSnapshot<BoardResponse>(
     request,
     params,
     "ボード",
-    async (employee, team) => {
+    async (employee, team, db) => {
 
       // ログイン中の社員の起票権限を取得する。
       const ticketPermissions = await getTicketPermissions(
         employee,
         team.teamId,
+        db,
       );
 
       // 所属を確認できなくなった場合は404にする。
@@ -38,12 +39,14 @@ export function GET(
         employee,
         team.teamId,
         ticketPermissions,
+        db,
       );
 
       // ボードに表示するチケット一覧を取得する。
       const tickets = await listTicketsForBoard(
         employee,
         team.teamId,
+        db,
       );
 
       // チーム情報とボードの表示に必要な情報を返す。

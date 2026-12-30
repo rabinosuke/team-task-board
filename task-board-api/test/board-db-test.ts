@@ -58,9 +58,10 @@ const boardTest = test
         name: "ボード結合テスト用の会社",
         createdByOperatorId: operatorId,
       });
+      const activated = { activatedAt: new Date(), passwordHash: "unused-in-this-test" };
       await tx.insert(employees).values([
-        { ...employeeA, email: `${employeeA.id}@example.com` },
-        { ...employeeB, email: `${employeeB.id}@example.com` },
+        { ...employeeA, ...activated, email: `${employeeA.id}@example.com` },
+        { ...employeeB, ...activated, email: `${employeeB.id}@example.com` },
       ]);
       await tx.insert(teams).values([developmentTeam, salesTeam]);
       // 両テストで共通する所属。ほかの所属やチケットは各テストで追加する。

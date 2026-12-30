@@ -17,6 +17,7 @@ export async function listAssigneeOptions(
   employee: EmployeeIdentity,
   teamId: string,
   permissions: TicketPermissions,
+  db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
 ): Promise<AssigneeOption[]> {
 
   // 直接起票と割り振りの両方ができる人だけ
@@ -25,7 +26,7 @@ export async function listAssigneeOptions(
     return [];
   }
 
-  return listActiveAssignees(employee, teamId);
+  return listActiveAssignees(employee, teamId, db);
 }
 
 // 起票と担当変更の候補、保存時の対象者確認で同じ所属条件を使う。

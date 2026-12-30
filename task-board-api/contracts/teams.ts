@@ -13,6 +13,7 @@ export type TeamSummary = {
 export type TeamResponse = { team: TeamSummary };
 
 export type TeamListResponse = {
+  viewerEmployeeId: string;
   teams: TeamSummary[];
   // 個々のチームへの所属とは別の権限。所属が0件でも返す。
   permissions: {
@@ -39,8 +40,11 @@ export function readTeam(body: unknown): TeamSummary {
 
 export function readTeams(body: unknown): TeamListResponse {
   if (
-    !body || typeof body !== "object" || !("teams" in body) ||
+    !body || typeof body !== "object" ||
+    !("viewerEmployeeId" in body) || !isUuid(body.viewerEmployeeId) ||
+    !("teams" in body) ||
     !Array.isArray(body.teams) || !body.teams.every(isTeamSummary) ||
+    new Set(body.teams.map(team => team.teamId.toLowerCase())).size !== body.teams.length ||
     !("permissions" in body) || !body.permissions || typeof body.permissions !== "object" ||
     !("isCompanyAdmin" in body.permissions) || typeof body.permissions.isCompanyAdmin !== "boolean" ||
     !("canCreateTeam" in body.permissions) || typeof body.permissions.canCreateTeam !== "boolean"
@@ -49,6 +53,7 @@ export function readTeams(body: unknown): TeamListResponse {
   }
 
   return {
+    viewerEmployeeId: body.viewerEmployeeId,
     teams: body.teams,
     permissions: {
       isCompanyAdmin: body.permissions.isCompanyAdmin,

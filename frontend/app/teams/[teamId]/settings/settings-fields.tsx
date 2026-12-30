@@ -123,7 +123,7 @@ export default function SettingsFields({ value, update }: Props) {
             </label>;
           })}
         </div>
-        <p className={note + " wrap-anywhere"}>リーダー（{leaders.map(m => m.name).join("、")}）は役割で許可されます。</p>
+        <p className={note + " wrap-anywhere"}>リーダー（{leaders.map(m => m.name).join("、")}）は役割で許可されます。保持中の個別権限はメンバー管理で確認できます。</p>
       </section>
     </div>
   );

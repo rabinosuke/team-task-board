@@ -50,8 +50,13 @@ async function seed() {
       await db.query("INSERT INTO team_memberships (team_id,company_id,employee_id,role) VALUES ($1,$2,$3,$4)",
         [team, company, id, code === "leader" || code === "second" ? "leader" : "member"]);
     }
-    await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email,password_hash,activated_at)
-      VALUES ($1,'new','追加確認',$2,$3,now())`, [company, randomUUID() + "@example.test", hash]);
+    // 各ケースが担当や所属を独立して用意できるように、未所属の社員を分ける。
+    for (const [code, name] of [["new", "追加確認"], ["leaver", "脱退確認"], ["handoff", "除外競合確認"]]) {
+      await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email,password_hash,activated_at)
+        VALUES ($1,$2,$3,$4,$5,now())`, [company, code, name, randomUUID() + "@example.test", hash]);
+    }
+    await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email)
+      VALUES ($1,'waiting','利用開始待ちの社員',$2)`, [company, randomUUID() + "@example.test"]);
     await seedFormerMember(db, company, team, leader, hash);
     await db.query("COMMIT");
   } catch (error) {

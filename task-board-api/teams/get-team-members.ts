@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
 import { getDb } from "@team-task-board/db-client";
 import type { HandoffTicket, TeamMembers } from "@team-task-board/board-contracts/members";
-import { employees } from "../../platform-api/db/schema/accounts";
+import { employeeActivation, employees } from "../../platform-api/db/schema/accounts";
 import { readSnapshot } from "../db/read-snapshot";
 import { teamMemberships as memberships } from "../db/schema/teams";
 import { tickets } from "../db/schema/tickets";
@@ -15,9 +15,22 @@ export function handoffCondition(teamId: string, employeeId?: string) {
     employeeId ? eq(tickets.assigneeEmployeeId, employeeId) : isNotNull(tickets.assigneeEmployeeId));
 }
 
+// 利用開始状態はメンバー管理でだけ必要。一覧と、チーム行を確保した後の保存で共用する。
+export async function readManagedTeam(db: Pick<ReturnType<typeof getDb>, "select">, employee: EmployeeIdentity, teamId: string) {
+  const settings = await readTeamSettings(db, employee, teamId);
+  if (!settings || settings === "forbidden") return settings;
+  const active = await db.select({ id: employeeActivation.employeeId }).from(employeeActivation)
+    .innerJoin(memberships, and(eq(memberships.companyId, employeeActivation.companyId),
+      eq(memberships.employeeId, employeeActivation.employeeId)))
+    .where(and(eq(memberships.companyId, employee.companyId), eq(memberships.teamId, teamId),
+      isNull(memberships.leftAt), eq(employeeActivation.isActivated, true)));
+  const ids = new Set(active.map(row => row.id));
+  return { ...settings, members: settings.members.map(m => ({ ...m, isActivated: ids.has(m.employeeId) })) };
+}
+
 export function getTeamMembers(employee: EmployeeIdentity, teamId: string) {
   return getDb().transaction(async (tx): Promise<TeamMembers | "forbidden" | null> => {
-    const settings = await readTeamSettings(tx, employee, teamId);
+    const settings = await readManagedTeam(tx, employee, teamId);
     if (!settings || settings === "forbidden") return settings;
 
     const candidates = await tx.select({

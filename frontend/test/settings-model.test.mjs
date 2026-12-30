@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { reviewMembership } from "../app/teams/[teamId]/members/member-review.ts";
 import { review, reapply, restorablePermissions, scopeFor } from "../app/teams/[teamId]/settings/settings-model.ts";
 
 const leader = "11111111-1111-4111-8111-111111111111";
@@ -10,9 +11,9 @@ const base = {
   rules: { creationMode: "approval_required", approvalScope: "all_members",
     editScope: "leaders", reassignScope: "selected_members", selfAssignEnabled: true },
   members: [
-    { employeeId: leader, role: "leader", name: "責任者", permissions: [] },
-    { employeeId: first, role: "member", name: "社員A", permissions: ["approve", "edit"] },
-    { employeeId: second, role: "member", name: "社員B", permissions: [] },
+    { employeeId: leader, isActivated: true, role: "leader", name: "責任者", permissions: [] },
+    { employeeId: first, isActivated: true, role: "member", name: "社員A", permissions: ["approve", "edit"] },
+    { employeeId: second, isActivated: true, role: "member", name: "社員B", permissions: [] },
   ],
 };
 
@@ -77,4 +78,40 @@ test("競合で別の変更を残し、脱退者・昇格者の指定を復元�
   const changed = { ...latest, members: [base.members[0], { ...base.members[1], role: "leader" }] };
   assert.deepEqual(review(changed, reapply(changed, change)).change.permissions, []);
   assert.equal(reapply(latest, { ...change, expectedViewerEmployeeId: second }), latest);
+});
+
+test("役割変更の確認は全体ルールと保持する個別指定から申請履歴の影響を表示する", () => {
+  const change = { action: "promote", employeeId: first, expectedViewerEmployeeId: leader, version: 1 };
+  const promoted = base.members.map(m => m.employeeId === first ? { ...m, role: "leader" } : m);
+  for (const [approvalScope, keep] of [["leaders", false], ["all_members", true], ["selected_members", true]]) {
+    const data = { ...base, rules: { ...base.rules, approvalScope } };
+    const up = reviewMembership(data, change);
+    assert.deepEqual(up.transition, { from: "メンバー", to: "リーダー", retained: ["approve", "edit"] });
+    assert.match(up.impact, keep ? /引き続き/ : /閲覧できるように/);
+    const down = reviewMembership({ ...data, members: promoted }, { ...change, action: "demote" });
+    assert.deepEqual(down.transition, { from: "リーダー", to: "メンバー", retained: ["approve", "edit"] });
+    assert.match(down.impact, keep ? /引き続き/ : /閲覧できなく/);
+  }
+});
+
+test("古い版・別の本人・不在・変更済み・最後のリーダーの確認を無効にする", () => {
+  const data = { ...base, handoffs: [{ assigneeEmployeeId: first }] };
+  const change = { action: "demote", employeeId: leader, expectedViewerEmployeeId: leader, version: 1 };
+  for (const override of [
+    {}, { action: "remove" }, { employeeId: first }, { employeeId: "unknown" },
+    { action: "promote", employeeId: first, version: 2 }, { action: "promote", employeeId: first, expectedViewerEmployeeId: second },
+    { action: "remove", employeeId: first },
+  ]) assert.equal(reviewMembership(data, { ...change, ...override }), null);
+  assert.ok(reviewMembership(data, { ...change, action: "promote", employeeId: first }));
+});
+
+test("未開始の社員を昇格できず、未開始のリーダーを後任に数えない", () => {
+  const change = { action: "promote", employeeId: first, expectedViewerEmployeeId: leader, version: 1 };
+  const members = base.members.map(m => m.employeeId === first ? { ...m, isActivated: false } : m);
+  assert.equal(reviewMembership({ ...base, members }, change), null);
+  const data = { ...base, members: members.map(m => m.employeeId === first ? { ...m, role: "leader" } : m) };
+  for (const action of ["demote", "remove"]) {
+    assert.equal(reviewMembership(data, { ...change, action, employeeId: leader }), null);
+  }
+  assert.ok(reviewMembership(data, { ...change, action: "demote" }));
 });

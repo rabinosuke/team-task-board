@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TeamSettings } from "@team-task-board/board-contracts/settings";
 import { TeamRoleBadge } from "@/app/team-role";
+import { useLeaveWarning } from "../use-leave-warning";
 import SettingsFields from "./settings-fields";
 import { requestSettings } from "./settings-api";
 import { describeIssue, reapply, restorablePermissions, review } from "./settings-model";
@@ -30,16 +31,7 @@ export default function SettingsForm({ data: refreshed }: { data: TeamSettings }
   const board = `/teams/${team.teamId}/board`;
 
   useLayoutEffect(() => () => { flight.current?.abort(); flight.current = null; }, []);
-  useEffect(() => {
-    if ((!dirty && !busy) || denied || recovery === "saved") return;
-    // 設定画面は独立した文書で開く。履歴移動・再読込・タブを閉じる場合も同じ確認を行う。
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy, denied, recovery]);
+  useLeaveWarning((dirty || busy) && !denied && recovery !== "saved");
 
   // 変更中は比較元の版を固定する。キャンセル後は再取得済みの最新版を使い、
   // 保存より先に始まったGETの応答で版を戻さない。

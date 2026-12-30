@@ -14,26 +14,38 @@ import {
 } from "@team-task-board/board-contracts/tickets";
 import { buildBoardColumns } from "../tickets/build-board-columns";
 
+const viewerEmployeeId = randomUUID();
 const team = { teamId: randomUUID(), name: "開発チーム", role: "member" };
 const permissions = { isCompanyAdmin: true, canCreateTeam: false };
 
 test("一覧は所属0件でも権限を返し、詳細と同じ役割を受け付ける", () => {
-  const leader = { ...team, role: "leader" };
+  const leader = { ...team, teamId: randomUUID(), role: "leader" };
   expect(readTeam({ team })).toEqual(team);
   for (const teams of [[], [leader, team]]) {
-    expect(readTeams({ teams, permissions })).toEqual({ teams, permissions });
+    expect(readTeams({ viewerEmployeeId, teams, permissions })).toEqual({ viewerEmployeeId, teams, permissions });
   }
 });
 
 test("役割・ID・権限の形式が不正な場合は空の一覧として扱わない", () => {
   expect(() => readTeam({ team: { ...team, teamId: "invalid" } })).toThrow();
-  expect(() => readTeams({ teams: [{ ...team, role: "owner" }], permissions })).toThrow();
-  expect(() => readTeams({ teams: [] })).toThrow();
-  expect(() => readTeams({ teams: [], permissions: { ...permissions, canCreateTeam: 1 } })).toThrow();
+  expect(() => readTeams({ viewerEmployeeId, teams: [{ ...team, role: "owner" }], permissions })).toThrow();
+  expect(() => readTeams({ viewerEmployeeId, teams: [] })).toThrow();
+  expect(() => readTeams({ viewerEmployeeId, teams: [], permissions: { ...permissions, canCreateTeam: 1 } })).toThrow();
+});
+
+test("同じチームIDの重複を、役割や英字の大文字小文字が異なる場合も拒否する", () => {
+  for (const duplicate of [team, { ...team, role: "leader" }, { ...team, teamId: team.teamId.toUpperCase() }]) {
+    expect(() => readTeams({ viewerEmployeeId, teams: [team, duplicate], permissions })).toThrow();
+  }
+});
+
+test("所属が0件でも本人を照合できない一覧を脱退の根拠にしない", () => {
+  for (const id of [undefined, null, "invalid"]) {
+    expect(() => readTeams({ viewerEmployeeId: id, teams: [], permissions })).toThrow();
+  }
 });
 
 // ボードと完了済み一覧用のチーム情報。
-const viewerEmployeeId = randomUUID();
 test("完了済み一覧の0件と不正な応答を区別し、完了日時と重複も検査する", () => {
   const ticket = {
     id: randomUUID(), ticketNo: 1, workStatus: "done", title: "完了",
