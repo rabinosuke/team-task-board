@@ -51,6 +51,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       // ボードAPIの既存の権限。
       ["task_board_api", "employee_activation", "SELECT"],
       ["task_board_api", "team_creation_grants", "SELECT"],
+      ["task_board_api", "team_creation_grants", "INSERT"],
+      ["task_board_api", "team_creation_grants", "DELETE"],
       ["task_board_api", "teams", "SELECT"],
       ["task_board_api", "team_memberships", "SELECT"],
       ["task_board_api", "tickets", "SELECT"],
@@ -65,6 +67,18 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
       ["task_board_api", "ticket_attachments", "INSERT"],
 
     ].sort());
+  });
+
+  test("管理者資格の確定時の照合はボードAPIだけが呼べる", async () => {
+    const result = await getDb().$client.query(`
+      SELECT name, has_function_privilege(name, 'public.lock_company_admin(uuid,uuid)', 'EXECUTE') AS allowed
+      FROM (VALUES ('test_app'), ('task_board_api')) AS roles(name)
+      ORDER BY name
+    `);
+    expect(result.rows).toEqual([
+      { name: "task_board_api", allowed: true },
+      { name: "test_app", allowed: false },
+    ]);
   });
 
   test("所属の新規作成・除外・再加入に必要な列だけ書き込める", async () => {

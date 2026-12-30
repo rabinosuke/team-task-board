@@ -3,7 +3,7 @@ import { WORK_STATUS_LABELS } from "@team-task-board/board-contracts/tickets";
 import { isActiveLeader, type MembershipChange, type TeamMembers } from "@team-task-board/board-contracts/members";
 import { TeamRoleBadge } from "@/app/team-role";
 import TicketDetailPanel from "../board/ticket-detail-panel";
-import { useLeaveWarning } from "../use-leave-warning";
+import { useLeaveWarning } from "@/app/use-leave-warning";
 import MemberActions from "./member-actions";
 import MemberConfirmation from "./member-confirmation";
 import type { AdminContentProps } from "../team-admin-view";

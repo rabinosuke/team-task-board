@@ -45,8 +45,8 @@ async function seed() {
     const leader = randomUUID();
     for (const code of ["leader", "second", "one", "two"]) {
       const id = code === "leader" ? leader : randomUUID();
-      await db.query(`INSERT INTO employees (id,company_id,employee_code,full_name,email,password_hash,activated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,now())`, [id, company, code, code === "leader" ? "責任者" : code === "second" ? "副責任者" : "同じ名前", id + "@example.test", hash]);
+      await db.query(`INSERT INTO employees (id,company_id,employee_code,full_name,email,password_hash,activated_at,is_company_admin)
+        VALUES ($1,$2,$3,$4,$5,$6,now(),$7)`, [id, company, code, code === "leader" ? "責任者" : code === "second" ? "副責任者" : "同じ名前", id + "@example.test", hash, code === "leader"]);
       await db.query("INSERT INTO team_memberships (team_id,company_id,employee_id,role) VALUES ($1,$2,$3,$4)",
         [team, company, id, code === "leader" || code === "second" ? "leader" : "member"]);
     }

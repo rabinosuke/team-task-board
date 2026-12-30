@@ -6,6 +6,8 @@
 
 社員ログインは共通基盤が担当する。ログイン後はボードAPIが所属チーム一覧を返す。「ボードを開く」を押すと、ボードAPIがセッションを共通基盤に照会し、現在の所属を確認してからチーム名と3列に振り分けたチケットを一緒に返す。セッション切れはログイン画面へ、未所属・他社のチームは「チームが見つかりません」の表示になる。通信に失敗すると「再試行」を表示し、同じ画面の情報を取り直す。
 
+図のチーム作成への遷移は[作成画面](basic-design.md#チーム作成画面)の実装後に利用できる。現在は作成権限のある社員だけに「チームを作成（準備中）」を表示し、押せない状態にする。権限の付与・解除を確認するときにも、作成画面は準備中と案内する。
+
 「通常」と「担当者別」は[同じボードの表示切り替え](basic-design.md#通常表示と担当者別表示)。画面遷移は発生しない。どちらからも同じ詳細パネルと起票フォームを開く。パネルを閉じても表示方法・絞り込み・並び順は変わらない。
 
 ```mermaid
@@ -114,6 +116,22 @@ flowchart TD
 
     Login["社員ログイン"] --> Teams["チーム一覧"]
     Teams -->|会社管理者| Employees["社員管理"]
+    Employees -->|付与・解除| ReviewGrant["対象社員・変更前後を確認"]
+    ReviewGrant -->|キャンセル| Employees
+    ReviewGrant -->|確定| GrantSaving["権限を保存中"]
+    GrantSaving -->|応答受信・通信切断| GrantReload["社員一覧と権限を再取得"]
+    GrantReload -->|両方の取得に成功・確認の継続なし| Employees
+    ReviewGrant -->|タブ復帰で本人と対象を再確認| GrantReload
+    GrantReload -->|本人・対象が変わらず確認を継続| ReviewGrant
+    GrantReload -->|401を受信・離脱警告を解除| Login
+    GrantReload -->|403を受信・本人不一致| GrantReset["以前の一覧と操作を直ちに破棄"]
+    GrantReset -->|同じ取得で後から401を受信| Login
+    GrantReset -->|再試行| GrantReload
+    GrantReload -->|一時障害| GrantRetry["保存結果と取得エラーを表示"]
+    GrantRetry -->|再試行は取得のみ| GrantReload
+    GrantSaving -->|画面復帰時も本人と権限を再確認| GrantReload
+    Teams -->|ログイン交代・画面復帰で再取得| Teams
+    Employees -->|チーム一覧に戻る| Teams
     Employees --> Manual["社員の手入力登録"]
     Employees --> CSV["CSV取込"]
     Employees --> Invite["招待管理"]

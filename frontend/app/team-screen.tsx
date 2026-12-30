@@ -5,15 +5,33 @@ import { useRouter } from "next/navigation";
 import { listenForLogin } from "@/lib/login-change";
 
 // 履歴復帰時は以前の画面を破棄する。ログイン通知だけでは社員が交代したか分からない。
-export default function TeamScreen({ children }: { children: ReactNode }) {
+type Props = { children: ReactNode; refreshOnFocus?: boolean };
+
+export default function TeamScreen({ children, refreshOnFocus = false }: Props) {
   const router = useRouter();
   const [stale, setStale] = useState(false);
   const [checkingLogin, refreshLogin] = useTransition();
 
   // 本人と権限の再取得中はフォームを隠して保持する。社員が変われば子の key で初期化される。
-  useLayoutEffect(() => listenForLogin(() => {
-    refreshLogin(() => router.refresh());
-  }), [router, refreshLogin]);
+  useLayoutEffect(() => {
+    function verify() {
+      refreshLogin(() => router.refresh());
+    }
+    const unsubscribe = listenForLogin(verify);
+    // チーム一覧の会社管理者・作成権限は、別の画面から変更されることもある。
+    function restore() {
+      if (!document.hidden) verify();
+    }
+    if (refreshOnFocus) {
+      window.addEventListener("focus", restore);
+      document.addEventListener("visibilitychange", restore);
+    }
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", restore);
+      document.removeEventListener("visibilitychange", restore);
+    };
+  }, [router, refreshLogin, refreshOnFocus]);
 
   useLayoutEffect(() => {
     const conceal = () => setStale(true);

@@ -4,7 +4,9 @@ import { employees } from "@/db/schema/accounts"; // ① 社員マスタを読�
 import { employeeSessions } from "@/db/schema/sessions";
 import { hashSessionToken, isSessionToken } from "./session-token";
 
-export async function findActiveEmployeeSession(token: string | undefined) {
+export async function findActiveEmployeeSession(
+  token: string | undefined, reader?: Pick<ReturnType<typeof getDb>, "select">,
+) {
   // Cookieにトークンがない場合や、発行時の形式と違う場合は無効。
   if (!isSessionToken(token)) {
     return null;
@@ -14,7 +16,7 @@ export async function findActiveEmployeeSession(token: string | undefined) {
   const tokenHash = hashSessionToken(token);
 
   // 社員を検索するタイミングで、DB操作に使うDrizzleを取得する。
-  const db = getDb();
+  const db = reader ?? getDb();
   const [session] = await db
     // ② 検索結果として受け取る3項目を指定する。
     .select({

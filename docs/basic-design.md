@@ -22,6 +22,8 @@
 | --- | --- |
 | [validation](../packages/validation/src/is-uuid.ts) | 内部IDのUUID形式。ログイン画面に入力する会社コード・社員コードは対象外 |
 | [contracts/auth](../packages/contracts/src/auth.ts) | 社員用Cookieの名前と、照合後に受け渡す社員の内部ID・会社の内部ID・管理者フラグ |
+| [contracts/employees](../packages/contracts/src/employees.ts) | 会社管理者向けの社員一覧の型と応答チェック |
+| [db-client/read-snapshot](../packages/db-client/src/read-snapshot.ts) | 同じ時点で複数の検索を行う読み取り専用トランザクションの設定 |
 | [contracts/server](../packages/contracts/src/server.ts) | サーバー間のGETで、社員用Cookieだけを転送する。応答をキャッシュせず、転送先の変更を拒否し、5秒でタイムアウトする |
 | [db-client](../packages/db-client/src/index.ts) | DB接続の生成と再利用。接続先とDBユーザーは各APIが決める |
 
@@ -29,6 +31,7 @@
 
 | 置き場所 | ボードが定義する内容 |
 | --- | --- |
+| [team-creation-grants.ts](../task-board-api/contracts/team-creation-grants.ts) | 会社単位のチーム作成権限の一覧と付与・解除の入力 |
 | [teams.ts](../task-board-api/contracts/teams.ts) | チームID・名前・役割の区分と、一覧・詳細・一覧画面の権限の形式 |
 | [tickets.ts](../task-board-api/contracts/tickets.ts) | 公開窓口。起票結果とボードを検査し、列の重複、各カードの所属列の不一致、列をまたぐ場合も含めて同一チケットIDの重複を拒否する |
 | [ticket-base.ts](../task-board-api/contracts/ticket-base.ts) | 作業フェーズ、起票権限、担当候補、カード・一覧・詳細の共通項目 |
@@ -72,6 +75,9 @@
 | --- | --- | --- |
 | 社員ログイン | `POST /api/auth/login` | 共通基盤。成功時に社員用セッションCookieを発行する |
 | 社員のログイン状態だけを確認 | `GET /api/auth/session` | 共通基盤。既存の公開APIの応答を維持する |
+| [社員管理](employee-management.md)の社員一覧 | `GET /api/employees` | 共通基盤。会社管理者に本人の内部IDと自社社員の内部ID・社員ID・氏名を返す |
+| チーム作成権限を取得 | `GET /api/team-creation-grants` | ボードAPI。会社管理者に本人の内部IDと自社の付与済み社員の内部ID一覧を返す |
+| チーム作成権限を変更 | `PATCH /api/team-creation-grants` | ボードAPI。自社社員1人の変更と管理履歴を同時に保存し、204を返す。既に同じ状態なら409 |
 | 所属チームを一覧表示 | `GET /api/teams` | ボードAPI。ログイン中の社員内部ID、本人の所属チーム、画面で使う権限を返す |
 | チーム設定を取得 | `GET /api/teams/{teamId}/settings` | チームリーダーに全体ルール、版、在籍者と個別権限を返す |
 | チーム設定を変更 | `PATCH /api/teams/{teamId}/settings` | [設定API](../task-board-api/app/api/teams/%5BteamId%5D/settings/route.ts)。表示時の社員ID・版と変更点を受け取り、設定と管理履歴を一緒に確定する。競合時は409と最新版 |
@@ -96,7 +102,7 @@
 | 申請の添付取得 | `GET /api/teams/{teamId}/requests/{ticketId}/attachments/{attachmentId}` | [ダウンロードAPI](../task-board-api/app/api/teams/%5BteamId%5D/requests/%5BticketId%5D/attachments/%5BattachmentId%5D/route.ts)が閲覧権限と有効な添付を確認する |
 | 直接起票・起票申請 | `POST /api/teams/{teamId}/tickets` | [ボードAPI](../task-board-api/app/api/teams/%5BteamId%5D/tickets/route.ts)。操作IDが必須。保存後に `201` と `{ ticket: { id, ticketNo, approvalStatus, workStatus } }` を返す |
 
-ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` を共通基盤、`/api/teams` とその配下をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード・完了済み一覧・アーカイブ一覧・起票申請一覧をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
+ブラウザからは同じ公開URLを使う。Nginxは画面を `frontend`、`/api/auth/` と `/api/employees` を共通基盤、`/api/teams` とその配下および `/api/team-creation-grants` をボードAPIに転送する。宛先未登録のAPIと `/internal/` は外部に公開しない。チーム一覧・ボード・完了済み一覧・アーカイブ一覧・起票申請一覧をサーバー側で描画するときは、`frontend` がDocker内のボードAPIに直接問い合わせる。
 
 ### 社員セッションの照合
 
@@ -201,12 +207,17 @@
 - 「ボードを開く」を押すと、選んだチームのボードを開く。
 - 所属チームが0件の場合は「まだチームに配属されていません」と表示する。
 - 会社管理者には「社員管理」ボタンを表示する。押すと社員管理画面を開く。
-- チーム作成権限を持つ社員には「チームを作成」ボタンを表示する。押すとチーム作成画面を開く。
+- チーム作成権限を持つ社員にだけ「チームを作成（準備中）」を無効な状態で表示する。チーム作成画面の実装後は「チームを作成」ボタンから開けるようにする。
 - 所属チームが0件の場合も、権限に応じた「社員管理」「チームを作成」ボタンを表示する。
+- 別タブのログイン、タブ・ウィンドウへの復帰、履歴復帰時は現在の社員の所属と両方の権限を再取得する。取得中に前の社員のボタンを表示しない。
 
 ## 社員管理画面
 
+[社員管理とチーム作成権限](employee-management.md)の一覧・確認画面を `/employees` に実装。社員登録・CSV取込・招待管理への入口は各画面の実装時に追加する。保存中の離脱と[保存結果の案内](employee-management.md#保存と再取得が重なる場合)、セッション切れ・権限喪失・社員交代の優先順と[一覧の閲覧位置の復元](employee-management.md#社員一覧を再取得するときの判定順)は詳細設計に従う。
+
 - 会社管理者に、自社の登録済み社員の一覧と、各社員のチーム作成権限の付与状況を表示する。
+- 付与・解除の確認画面では、現在のチームの役割や権限は変わらないことと、チーム作成画面が準備中であることを案内する。
+- 一覧と権限を並行して取得する。どちらかでセッション切れ・権限喪失・社員交代を確認した時点で前の操作を破棄する。本人も確認対象も変わらない場合は、一覧の増減後も確認画面を開いた行の表示位置を保つ。
 - 「社員を追加」を押すと、社員を1人ずつ手入力で登録する画面を開く。
 - 「CSVで登録」を押すと、社員の一括登録を開始する。
 - 社員一覧は共通基盤、チーム作成権限の付与状況はボードAPIから取得する。会社管理者が対象社員を選ぶと、ボードAPIが操作者の会社管理者資格と対象社員が同じ会社であることを確認し、権限を付与・解除する。

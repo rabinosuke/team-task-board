@@ -25,7 +25,7 @@
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番・操作ルール5列・設定の版だけ更新 |
 | 所属 | なし | 検索、チーム・会社・社員IDと役割を登録、役割・加入日時・所属終了日時だけ更新 |
-| チーム作成権限 | なし | 検索 |
+| チーム作成権限 | なし | 検索・登録・削除 |
 | メンバー個別権限 | なし | 検索・登録・削除 |
 | 管理操作履歴 | なし | 追記のみ |
 | チケット | なし | 検索・登録、`assignee_employee_id`・`title`・`description`・`due_on`・`approval_status`・`work_status`・`completed_at`・`archived_at`・`updated_at` だけ更新 |
@@ -129,6 +129,7 @@ erDiagram
 
 - `UNIQUE (company_id, employee_code)` で同じ会社内の社員IDの重複を防ぐ。複合FKの参照用に `UNIQUE (company_id, id)` も持つ。
 - 招待状況は日時から判定する。利用開始日時があれば「利用開始済み」、招待メール送信日時だけがあれば「招待済み」、どちらも空欄なら「未招待」。
+- [社員一覧](../platform-api/platform/employees/list-employees.ts)ではセッション・管理者資格の照合と社員の検索に同じ読み取り専用トランザクション（REPEATABLE READ）を使う。照合後に別接続で確定した登録は次回の検索から反映する。この読み取り時点は共通基盤の1回の応答に適用する。
 - CSV取込は全行を確認して新規登録をまとめて確定する。重複が確定時に見つかった場合も、取込全体を取り消す。
 
 ### 運営者アカウント `operators`
@@ -178,12 +179,14 @@ erDiagram
 
 ### チーム作成権限 `team_creation_grants`
 
+[0022](../platform-api/drizzle/0022_manage_team_creation_grants.sql) で追加の登録・削除を許可する。保存時に `lock_company_admin(会社内部ID, 操作者内部ID)` で管理者資格を再確認する。社員表の管理者列の参照や更新はボードに許可しない。関数は検索先を固定し、対象の会社管理者の行を共有ロックした結果だけを返す。公開実行権限を取り消し、アプリではボードだけが実行できる。対象を自社に限定し、付与は複合主キーの競合、解除は削除件数0を検出して競合扱いとする。
+
 | 日本語名 | カラム | 型 | 必須 | キー・用途 |
 | --- | --- | --- | --- | --- |
 | 会社内部ID | `company_id` | ID | ○ | 複合PKの一部。権限の対象会社 |
 | 社員内部ID | `employee_id` | ID | ○ | 複合PKの一部。権限を付与された社員 |
 
-複合PKは `(company_id, employee_id)`。同じ2列で `employees(company_id, id)` を参照し、別会社の社員への付与を防ぐ。[チーム作成権限の検索](../task-board-api/teams/can-create-team.ts)ではその社員の行がある場合だけ `canCreateTeam` を真にする。会社管理者資格や所属件数からは判定しない。管理画面の実装時に、付与で1行追加、解除で削除し、変更者と変更日時を同時に `admin_events` に記録する。社員登録直後は権限行がなく、チーム数が0件の社員にも付与できる。
+複合PKは `(company_id, employee_id)`。同じ2列で `employees(company_id, id)` を参照し、別会社の社員への付与を防ぐ。[チーム作成権限の検索](../task-board-api/teams/can-create-team.ts)ではその社員の行がある場合だけ `canCreateTeam` を真にする。会社管理者資格や所属件数からは判定しない。[社員管理](employee-management.md)の付与で1行追加、解除で削除し、変更者・対象・変更日時と変更前後の `canCreateTeam` を同時に `admin_events` に `team_creation_grant_changed` として記録する。社員登録直後は権限行がなく、チーム数が0件の社員にも付与できる。
 
 ### チーム `teams`
 

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import TeamScreen from "./team-screen";
+import TeamScreen from "@/app/team-screen";
 import TeamViewError from "./team-view-error";
 import { TeamRoleBadge } from "@/app/team-role";
 import { getArchivedTickets, getCompletedTickets } from "@/lib/task-board/teams-api";

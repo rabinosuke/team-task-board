@@ -1,0 +1,56 @@
+import { readEmployeeDirectory, type DirectoryEmployee } from "@team-task-board/contracts/employees";
+import { readTeamCreationGrants, type GrantChange } from "@team-task-board/board-contracts/team-creation-grants";
+
+export type EmployeeRow = DirectoryEmployee & { canCreateTeam: boolean };
+export type Directory = { viewerEmployeeId: string; employees: EmployeeRow[] };
+const endpoint = "/api/team-creation-grants";
+
+// 一方の通信断で、他方の認証結果や確認できた本人IDを失わない。
+async function readPart<T>(url: string, signal: AbortSignal, parse: (value: unknown) => T) {
+  try {
+    const response = await fetch(url, { cache: "no-store", signal });
+    if (response.status === 401) return "login" as const;
+    if (response.status === 403) return "forbidden" as const;
+    return response.status === 200 ? parse(await response.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
+type AccessChange = "login" | "forbidden" | "changed";
+
+export async function loadDirectory(
+  signal: AbortSignal, previousViewer: string | undefined, onAccessChange: (reason: AccessChange) => void,
+): Promise<Directory | "denied" | "failed"> {
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+
+  // 両方が揃う前に次の取得が始まっても、先に判明した失効・社員交代を取り消さない。
+  async function read<T extends { viewerEmployeeId: string }>(url: string, parse: (value: unknown) => T) {
+    const part = await readPart(url, timeout, parse);
+    if (signal.aborted) return null;
+    if (typeof part === "string") onAccessChange(part);
+    else if (part && previousViewer && part.viewerEmployeeId !== previousViewer) onAccessChange("changed");
+    return part;
+  }
+
+  const [directory, grants] = await Promise.all([
+    read("/api/employees", readEmployeeDirectory),
+    read(endpoint, readTeamCreationGrants),
+  ]);
+  if (typeof directory === "string" || typeof grants === "string") return "denied";
+  if (!directory || !grants || directory.viewerEmployeeId !== grants.viewerEmployeeId) return "failed";
+
+  // 社員登録の前後のデータが混ざった場合も、片方だけで一覧を表示しない。
+  const granted = new Set(grants.grantedEmployeeIds);
+  const employees = directory.employees.map(row => ({ ...row, canCreateTeam: granted.has(row.employeeId) }));
+  if (employees.filter(row => row.canCreateTeam).length !== granted.size) return "failed";
+  return { viewerEmployeeId: directory.viewerEmployeeId, employees };
+}
+
+export async function saveGrant(change: GrantChange, signal: AbortSignal) {
+  const response = await fetch(endpoint, {
+    method: "PATCH", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
+  });
+  return response.status;
+}

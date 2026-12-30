@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import TeamScreen from "../team-screen";
+import TeamScreen from "@/app/team-screen";
 import TeamViewError from "../team-view-error";
 import { getBoard } from "@/lib/task-board/teams-api";
 import TicketBoard from "./ticket-board";

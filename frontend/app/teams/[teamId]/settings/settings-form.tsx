@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TeamSettings } from "@team-task-board/board-contracts/settings";
 import { TeamRoleBadge } from "@/app/team-role";
-import { useLeaveWarning } from "../use-leave-warning";
+import { useLeaveWarning } from "@/app/use-leave-warning";
 import SettingsFields from "./settings-fields";
 import { requestSettings } from "./settings-api";
 import { describeIssue, reapply, restorablePermissions, review } from "./settings-model";

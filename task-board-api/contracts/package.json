@@ -9,6 +9,7 @@
     "./requests": "./requests.ts",
     "./settings": "./settings.ts",
     "./teams": "./teams.ts",
+    "./team-creation-grants": "./team-creation-grants.ts",
     "./tickets": "./tickets.ts"
   },
   "dependencies": {

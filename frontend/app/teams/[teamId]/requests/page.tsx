@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { TeamRoleBadge } from "@/app/team-role";
 import { getRequests } from "@/lib/task-board/teams-api";
-import TeamScreen from "../team-screen";
+import TeamScreen from "@/app/team-screen";
 import TeamViewError from "../team-view-error";
 import RequestList from "./request-list";
 

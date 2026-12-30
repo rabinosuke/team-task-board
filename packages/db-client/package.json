@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./read-snapshot": "./src/read-snapshot.ts",
     "./testing": "./src/testing.ts"
   },
   "dependencies": {

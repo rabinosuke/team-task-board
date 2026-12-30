@@ -155,6 +155,13 @@
       "when": 1798631867899,
       "tag": "0021_employee_activation",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798638740823,
+      "tag": "0022_manage_team_creation_grants",
+      "breakpoints": true
     }
   ]
 }

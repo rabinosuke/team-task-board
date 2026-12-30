@@ -2,12 +2,15 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getTeams } from "@/lib/task-board/teams-api";
 import { RequestError } from "./request-error";
+import TeamScreen from "./team-screen";
 import { TeamRoleBadge } from "./team-role";
 
 export default function HomePage() {
   return (
     <Suspense fallback={<p className="p-6">チーム一覧を読み込み中…</p>}>
-      <TeamListPage />
+      <TeamScreen refreshOnFocus>
+        <TeamListPage />
+      </TeamScreen>
     </Suspense>
   );
 }
@@ -21,13 +24,13 @@ async function TeamListPage() {
     <main className="mx-auto w-full max-w-3xl px-6 py-12">
       <h1 className="text-2xl font-bold">チーム一覧</h1>
 
-      {/* 所属が0件でも表示する。遷移先の実装までは操作できないことを明示する。 */}
+      {/* 所属が0件でも会社管理者は社員管理を開ける。 */}
       {(permissions.isCompanyAdmin || permissions.canCreateTeam) && (
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
           {permissions.isCompanyAdmin && (
-            <button type="button" disabled className="rounded border px-3 py-2 opacity-70">
-              社員管理（準備中）
-            </button>
+            <a href="/employees" className="rounded-lg border border-sky-700 px-4 py-2 font-semibold text-sky-800 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-950">
+              社員管理
+            </a>
           )}
           {permissions.canCreateTeam && (
             <button type="button" disabled className="rounded border px-3 py-2 opacity-70">

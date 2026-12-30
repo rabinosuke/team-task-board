@@ -52,9 +52,9 @@ docker compose up -d
 
 | ブラウザからのアクセス | 転送先 |
 | --- | --- |
-| `/login`、`/`、`/teams/{teamId}/board` | `frontend` |
-| `/api/auth/` 配下 | `platform-api` |
-| `/api/teams` とその配下 | `task-board-api` |
+| `/login`、`/`、`/employees`、`/teams/{teamId}/board` | `frontend` |
+| `/api/auth/` 配下と `/api/employees` | `platform-api` |
+| `/api/teams` とその配下、`/api/team-creation-grants` | `task-board-api` |
 
 チーム一覧・ボード・完了済み一覧を描画するときは、フロントのNext.jsサーバーがDocker内のボードAPIに直接問い合わせます。ボードAPIは共通基盤でセッションを確認し、DBから所属とチケットを取得します。`/internal/` は外部からアクセスできません。
 
@@ -63,6 +63,12 @@ docker compose up -d
 「アーカイブ一覧」はチームの全員が閲覧できます。リーダーと個別に許可されたメンバーは詳細画面でアーカイブ・解除ができます。解除しても担当者、ステータス、完了日時は変わりません。
 
 ボードの「起票申請」から自分の申請を確認できます。承認権限者には「承認待ち」と「申請履歴」も表示されます。ほかの人の操作を確認するときは「一覧を更新」を押してください。新しい申請には「新規起票（承認が必要）」を使います。
+
+### 社員管理とチーム作成権限
+
+[0022](platform-api/drizzle/0022_manage_team_creation_grants.sql) を適用し、両APIとNginxの[転送設定](docker/nginx/default.conf)を反映してからフロントを更新します。起動中の開発環境では `docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で設定を確認して反映できます。
+
+会社管理者でログインし、チーム一覧の「社員管理」から[社員一覧](http://localhost:3000/employees)を開きます。未所属の社員にも権限を付与・解除できます。変更後は本人のチーム一覧のタブに戻り、自動で再取得された「チームを作成（準備中）」の表示を確認します。保存後に一覧の取得だけが失敗したら、表示された保存結果を確認して「再試行」で一覧だけを読み直します。同じ社員がタブに戻ると、閲覧中の行と検索位置を復元します。社員が交代した場合や権限を失った場合は確認中の操作を破棄します。登録・招待・チーム作成画面は後続の工程です。[詳細設計と確認項目](docs/employee-management.md)を参照してください。
 
 ### チーム設定とメンバー管理
 

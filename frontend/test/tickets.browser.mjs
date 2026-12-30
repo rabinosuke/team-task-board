@@ -784,16 +784,18 @@ scenario("同じ社員の再ログインでは起票内容と添付を保持し�
       await route.continue();
     }, { times: 1 });
     const refresh = page.waitForRequest(r => path(new URL(r.url())) && r.headers().rsc === "1");
+    // 履歴用に残る非表示のチーム一覧を除き、表示中のボードの読み込みを待つ。
+    const loading = page.getByRole("status").filter({ hasText: "最新の情報を読み込み中…" });
     try {
       await signIn(tab, code);
       await refresh;
-      await page.getByText("最新の情報を読み込み中…").waitFor();
+      await loading.waitFor();
       assert.equal(await dialog.isVisible(), false);
     } finally {
       release.resolve();
     }
     await page.bringToFront();
-    await page.getByText("最新の情報を読み込み中…").waitFor({ state: "hidden" });
+    await loading.waitFor({ state: "hidden" });
     await page.getByText("チーム一覧に戻る", { exact: true }).waitFor();
   }
 
@@ -1621,3 +1623,563 @@ for (const [source, label] of [["completed", "完了済み"], ["archived", "ア�
     }
   });
 }
+
+const grantApi = base + "/api/team-creation-grants";
+const employeeApi = base + "/api/employees";
+const employeeAction = (page, code) => page.getByRole("listitem")
+  .filter({ has: page.getByText(code, { exact: true }) }).getByRole("button");
+
+async function openEmployees(page) {
+  await page.goto(base + "/", { waitUntil: "networkidle" });
+  await page.getByRole("link", { name: "社員管理", exact: true }).click();
+  await page.getByRole("searchbox").waitFor();
+}
+
+scenario("社員管理で同名の社員を選び、付与・解除を本人のチーム一覧で確認する", async ({ page, member, dialog }) => {
+  const ordinary = await member("one");
+  const showTeams = async expected => {
+    await ordinary.goto(base + "/", { waitUntil: "networkidle" });
+    assert.equal(await ordinary.getByRole("link", { name: "社員管理" }).count(), 0);
+    assert.equal(await ordinary.getByText("チームを作成（準備中）").count(), expected ? 1 : 0);
+    assert.equal((await (await ordinary.request.get(base + "/api/teams")).json()).permissions.canCreateTeam, expected);
+  };
+  await showTeams(false);
+  await openEmployees(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole("searchbox").fill("同じ名前");
+  assert.equal(await page.getByRole("listitem").count(), 2);
+  const start = employeeAction(page, "one");
+  await start.click();
+  const confirm = button(dialog, "付与を確定");
+  const a = await start.boundingBox(), b = await confirm.boundingBox();
+  assert.ok(a.x >= b.x + b.width);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await start.evaluate(el => el === document.activeElement));
+  await start.click();
+  await button(dialog, "キャンセル").click();
+  await showTeams(false);
+  await start.click();
+  await confirm.click();
+  await page.getByText(/チーム作成権限を付与しました/).waitFor();
+  await showTeams(true);
+  await page.getByRole("button", { name: /^付与済み/ }).click();
+  assert.equal(await page.getByRole("listitem").count(), 1);
+  await start.click();
+  await button(dialog, "解除を確定").click();
+  await page.getByText(/チーム作成権限を解除しました/).waitFor();
+  await page.getByText("条件に一致する社員はいません。").waitFor();
+  await showTeams(false);
+  await ordinary.goto(base + "/employees");
+  await ordinary.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+  assert.equal(await ordinary.getByRole("listitem").count(), 0);
+});
+
+scenario("社員管理で本人の権限が競合した場合も、応答喪失時も更新を再送しない", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const employeeId = (await (await api.get(employeeApi)).json()).viewerEmployeeId;
+  const action = employeeAction(page, "leader");
+  await action.click();
+  const change = { employeeId, expectedViewerEmployeeId: employeeId, action: "grant" };
+  assert.equal((await api.patch(grantApi, { data: change })).status(), 204);
+  const statuses = [];
+  await page.route(grantApi, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    statuses.push(response.status());
+    if (statuses.length === 2) return route.abort("failed");
+    await route.fulfill({ response });
+  });
+  await button(dialog, "付与を確定").click();
+  await page.getByText(/社員情報または権限が変わりました/).waitFor();
+  assert.equal((await (await api.get(base + "/api/teams")).json()).permissions.canCreateTeam, true);
+  await action.click();
+  await button(dialog, "解除を確定").click();
+  await page.getByText(/保存結果を確認できません/).waitFor();
+  assert.equal(await action.innerText(), "付与する");
+  assert.equal((await (await api.get(base + "/api/teams")).json()).permissions.canCreateTeam, false);
+  assert.deepEqual(statuses, [409, 204]);
+});
+
+scenario("社員管理で一覧の本人不一致を検出し、再試行後に一般社員に交代したら表示を破棄する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const action = employeeAction(page, "waiting");
+  await action.click();
+  await page.route(grantApi, route => route.fulfill({
+    json: { viewerEmployeeId: crypto.randomUUID(), grantedEmployeeIds: [] },
+  }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(page, "再試行").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 0);
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.locator("main li").count(), 0);
+  await button(page, "再試行").click();
+  await action.waitFor();
+  assert.equal(await dialog.count(), 0);
+  // 本人交代が確認されない一時的な取得失敗では、再試行後に同じ確認を続けられる。
+  await action.click();
+  await page.route(grantApi, route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(page, "再試行").click();
+  await button(dialog, "キャンセル").click();
+  assert.ok(await action.evaluate(el => el === document.activeElement));
+  const tab = await page.context().newPage();
+  await signIn(tab, "one");
+  await page.bringToFront();
+  await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+  assert.equal(await page.locator("li").count(), 0);
+  await page.goBack();
+  await page.goForward();
+  await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+  assert.equal(await page.locator("li").count(), 0);
+});
+
+scenario("社員管理で保存中の離脱を取り消し、再取得が先着しても一度だけ変更する", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const target = employeeAction(page, "two");
+  const release = Promise.withResolvers();
+  const changed = Promise.withResolvers();
+  let saves = 0;
+  await page.route(grantApi, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    saves++;
+    const response = await route.fetch();
+    changed.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await target.click();
+    await button(dialog, "付与を確定").dblclick();
+    assert.equal(await changed.promise, 204);
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+    await cancelBack(page);
+    const read = page.waitForResponse(r => r.url() === grantApi && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await read;
+    await button(dialog, "保存中…").waitFor();
+    assert.ok(await button(dialog, "保存中…").isDisabled());
+  } finally {
+    release.resolve();
+  }
+  await page.getByText(/チーム作成権限を付与しました/).waitFor();
+  assert.equal(saves, 1);
+  const directory = await (await api.get(employeeApi)).json();
+  const employeeId = directory.employees.find(row => row.employeeCode === "two").employeeId;
+  assert.equal((await api.patch(grantApi, { data: {
+    employeeId, expectedViewerEmployeeId: directory.viewerEmployeeId, action: "revoke",
+  } })).status(), 204);
+});
+
+scenario("社員管理の保存中に再取得が失敗しても離脱を制御し、履歴復帰で保存中を残さない", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  const start = employeeAction(page, "waiting");
+  const release = Promise.withResolvers();
+  const committed = Promise.withResolvers();
+  let saves = 0;
+  await page.route(grantApi, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    saves++;
+    const response = await route.fetch();
+    committed.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await start.click();
+    await button(dialog, "付与を確定").click();
+    assert.equal(await committed.promise, 204);
+    await page.route(employeeApi, route => route.fulfill({ status: 503 }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button(page, "再試行").waitFor();
+    assert.equal(await page.locator('a[href="/"]:visible').count(), 0);
+    assert.match(await page.locator("main").innerText(), /保存中/);
+    await cancelBack(page);
+    await button(page, "再試行").waitFor();
+    await page.unroute(employeeApi);
+    const prompt = page.waitForEvent("dialog", { timeout: 5000 });
+    await page.evaluate(() => history.back());
+    const confirm = await prompt;
+    assert.equal(confirm.type(), "beforeunload");
+    await confirm.accept();
+    await page.waitForURL(base + "/");
+  } finally {
+    release.resolve();
+  }
+  await page.goForward();
+  await start.waitFor();
+  assert.equal(await start.innerText(), "解除する");
+  assert.equal(await dialog.count(), 0);
+  assert.equal(saves, 1);
+  const data = await (await api.get(employeeApi)).json();
+  const employeeId = data.employees.find(row => row.employeeCode === "waiting").employeeId;
+  assert.equal((await api.patch(grantApi, { data: {
+    employeeId, expectedViewerEmployeeId: data.viewerEmployeeId, action: "revoke",
+  } })).status(), 204);
+});
+
+scenario("チーム一覧の表示中に他タブでログイン交代すると両方のボタンを再判定する", async ({ page, api }) => {
+  const data = await (await api.get(employeeApi)).json();
+  const employeeId = data.employees.find(row => row.employeeCode === "second").employeeId;
+  const change = { employeeId, expectedViewerEmployeeId: data.viewerEmployeeId };
+  assert.equal((await api.patch(grantApi, { data: { ...change, action: "grant" } })).status(), 204);
+  await page.goto(base + "/", { waitUntil: "networkidle" });
+  const admin = page.getByRole("link", { name: "社員管理", exact: true });
+  const create = button(page, "チームを作成（準備中）");
+  await admin.waitFor();
+  assert.equal(await create.count(), 0);
+  const tab = await page.context().newPage();
+  try {
+    await signIn(tab, "second");
+    await page.bringToFront();
+    await create.waitFor({ timeout: 5000 });
+    assert.equal(await admin.count(), 0);
+    const current = await (await api.get(base + "/api/teams")).json();
+    assert.equal(current.viewerEmployeeId, employeeId);
+    assert.deepEqual(current.permissions, { isCompanyAdmin: false, canCreateTeam: true });
+  } finally {
+    await signIn(tab, "leader");
+    await page.bringToFront();
+    assert.equal((await api.patch(grantApi, { data: { ...change, action: "revoke" } })).status(), 204);
+  }
+  await admin.waitFor();
+  assert.equal(await create.count(), 0);
+});
+
+scenario("社員管理の確定後に一覧が読めなくても保存済み・競合・結果不明を区別して再送しない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const row = employeeAction(page, "two");
+  const statuses = [204, 409, 0, 204];
+  const messages = [/保存済み/, /変更済み.*保存されませんでした/, /保存結果を確認できません/, /保存済み/];
+  let saves = 0, failRead = false;
+  await page.route(employeeApi, route => {
+    if (!failRead) return route.continue();
+    failRead = false;
+    return route.fulfill({ status: 503 });
+  });
+  await page.route(grantApi, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const status = statuses[saves++];
+    const response = status === 204 ? await route.fetch() : null;
+    failRead = true;
+    if (!status) return route.abort("failed");
+    return response ? route.fulfill({ response }) : route.fulfill({ status });
+  });
+  for (const [index, message] of messages.entries()) {
+    await row.click();
+    await button(dialog, index === 0 ? "付与を確定" : "解除を確定").click();
+    const retry = button(page, "再試行");
+    await retry.waitFor();
+    assert.match(await page.locator("main").innerText(), message);
+    assert.equal(await page.getByRole("listitem").count(), 0);
+    await retry.click();
+    await row.waitFor();
+    assert.equal(await row.innerText(), index === 3 ? "付与する" : "解除する");
+    assert.equal(saves, index + 1);
+  }
+});
+
+scenario("社員管理の再取得後に検索位置を復元し準備中の機能を案内する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const search = page.getByRole("searchbox");
+  await search.fill("one");
+  await search.evaluate(el => el.setSelectionRange(1, 2));
+  const loaded = page.waitForResponse(r => r.url() === employeeApi);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await loaded;
+  await search.waitFor();
+  assert.deepEqual(await search.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
+    [true, "one", 1, 2]);
+  await employeeAction(page, "one").click();
+  assert.match(await dialog.innerText(), /チーム作成画面は準備中/);
+  await page.keyboard.press("Escape");
+  assert.ok(await employeeAction(page, "one").evaluate(el => el === document.activeElement));
+});
+
+scenario("社員管理の保存中にセッションが切れたら離脱警告を解除してログインに戻る", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const warnings = [];
+  page.on("dialog", async warning => {
+    warnings.push(warning.type());
+    await warning.dismiss();
+  });
+  await page.route(grantApi, async route => {
+    if (route.request().method() === "GET") return route.continue();
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ status: 401 }).catch(() => {});
+  });
+  try {
+    await employeeAction(page, "waiting").click();
+    await button(dialog, "付与を確定").click();
+    await started.promise;
+    await page.route(employeeApi, route => route.fulfill({ status: 401 }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForURL(base + "/login", { timeout: 5000 });
+    assert.deepEqual(warnings, []);
+    await button(page, "ログイン").waitFor();
+  } finally {
+    release.resolve();
+  }
+});
+
+scenario("社員管理で片方が通信断でも権限喪失を優先し、復帰後に確認を再開しない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  for (const [denied, offline] of [[employeeApi, grantApi], [grantApi, employeeApi]]) {
+    const action = employeeAction(page, "waiting");
+    await action.click();
+    await button(dialog, "キャンセル").waitFor();
+    await page.route(denied, route => route.fulfill({ status: 403 }), { times: 1 });
+    await page.route(offline, route => route.abort("failed"), { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button(page, "再試行").waitFor();
+    assert.match(await page.locator("main").innerText(), /会社管理者のみ/);
+    assert.equal(await page.locator("main li").count(), 0);
+    await button(page, "再試行").click();
+    await page.getByRole("searchbox").waitFor();
+    assert.equal(await dialog.count(), 0);
+  }
+});
+
+scenario("社員管理の本人交代中に一覧が揃わなければ前の保存と検索条件を破棄する", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const data = await (await api.get(employeeApi)).json();
+  const nextViewer = data.employees.find(row => row.employeeCode === "second").employeeId;
+  const search = page.getByRole("searchbox");
+  let saves = 0;
+  for (const partial of [false, true]) {
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route(grantApi, async route => {
+      if (route.request().method() === "GET") {
+        return partial ? route.fulfill({ status: 503 }) : route.continue();
+      }
+      saves++;
+      started.resolve();
+      await release.promise;
+      await route.fulfill({ status: 204 }).catch(() => {});
+    });
+    try {
+      await search.fill("waiting");
+      await employeeAction(page, "waiting").click();
+      await button(dialog, "付与を確定").click();
+      await started.promise;
+      await page.route(employeeApi, route => route.fulfill({
+        json: { ...data, viewerEmployeeId: nextViewer },
+      }), { times: 1 });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await button(page, "再試行").waitFor();
+      assert.doesNotMatch(await page.locator("main").innerText(), /保存中|保存済み/);
+      assert.equal(await page.locator("main li").count(), 0);
+      assert.equal(await page.locator('a[href="/"]:visible').count(), 1);
+    } finally {
+      release.resolve();
+      await page.unroute(grantApi);
+    }
+    await button(page, "再試行").click();
+    await search.waitFor();
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await dialog.count(), 0);
+    assert.doesNotMatch(await page.locator("main").innerText(), /保存済み|付与しました/);
+  }
+  assert.equal(saves, 2);
+});
+
+scenario("社員管理の長い一覧で復帰後も同じ社員の行と操作位置を保つ", async ({ page, api }) => {
+  const data = await (await api.get(employeeApi)).json();
+  const extra = Array.from({ length: 100 }, (_, i) => ({
+    employeeId: crypto.randomUUID(), employeeCode: "extra" + i, name: "一覧確認" + i,
+  }));
+  let employees = [...data.employees, ...extra];
+  await page.route(employeeApi, route => route.fulfill({ json: { ...data, employees } }));
+  await openEmployees(page);
+  const action = employeeAction(page, "extra50");
+  await action.focus();
+  const top = await action.evaluate(el => {
+    el.scrollIntoView({ block: "center" });
+    return el.getBoundingClientRect().top;
+  });
+  assert.ok(await page.evaluate(() => scrollY > 1000));
+  for (const retry of [false, true]) {
+    // 再取得で行の順番が変わっても、旧スクロール量だけで位置を決めない。
+    employees = employees.filter(row => row.employeeCode !== (retry ? "extra2" : "extra1"));
+    if (retry) await page.route(employeeApi, route => route.fulfill({ status: 503 }), { times: 1 });
+    const read = page.waitForResponse(r => r.url() === employeeApi && r.status() === 200);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    if (retry) await button(page, "再試行").click();
+    await read;
+    await page.waitForFunction(count => document.querySelectorAll("main li").length === count, employees.length);
+    await action.waitFor();
+    assert.ok(Math.abs(await action.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+    assert.ok(await action.evaluate(el => el === document.activeElement));
+  }
+
+  // 別の社員の一覧も十分に長い場合に、ブラウザが前のスクロール量を残さないこと。
+  const viewerEmployeeId = data.employees.find(row => row.employeeCode === "second").employeeId;
+  await page.route(employeeApi, route => route.fulfill({ json: { viewerEmployeeId, employees } }), { times: 1 });
+  await page.route(grantApi, route => route.fulfill({
+    json: { viewerEmployeeId, grantedEmployeeIds: [] },
+  }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("listitem").filter({ has: page.getByText("second", { exact: true }) })
+    .getByText("自分", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.equal(await action.evaluate(el => el === document.activeElement), false);
+});
+
+scenario("社員管理のログイン通知後に両方の取得が失敗したら本人を再確認するまで保存案内を隠す", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const release = Promise.withResolvers(), started = Promise.withResolvers();
+  let saves = 0;
+  await page.route(grantApi, async route => {
+    if (route.request().method() === "GET") return route.fulfill({ status: 503 });
+    saves++;
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(employeeApi, route => route.fulfill({ status: 503 }));
+  const answer = page.locator("main").getByRole("alert");
+  try {
+    await employeeAction(page, "waiting").click();
+    await button(dialog, "付与を確定").click();
+    await started.promise;
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("team-task-board-login");
+      channel.postMessage("login");
+      channel.close();
+    });
+    await answer.waitFor();
+    assert.doesNotMatch(await answer.innerText(), /保存中|保存済み/);
+  } finally {
+    release.resolve();
+  }
+  await page.locator('a[href="/"]:visible').waitFor();
+  assert.doesNotMatch(await answer.innerText(), /保存中|保存済み/);
+  await page.unroute(employeeApi);
+  await page.unroute(grantApi);
+  await button(page, "再試行").click();
+  await page.getByRole("searchbox").waitFor();
+  assert.equal(saves, 1);
+});
+
+// 一方の応答を保留し、もう一方の判定を受けた直後に次の操作を行う。
+async function withPendingDirectoryRead(page, first, status, check) {
+  const other = first === employeeApi ? grantApi : employeeApi;
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  let held = false;
+  async function hold(route) {
+    if (held) return route.continue();
+    held = true;
+    pending.resolve();
+    const delayed = await release.promise;
+    await route.fulfill({ status: delayed }).catch(() => {});
+  }
+  // 最後の経路を解除すると保留中の通信も再開されるため、検証の最後まで登録を残す。
+  await page.route(other, hold);
+  await page.route(first, route => route.fulfill({ status }), { times: 1 });
+  const received = page.waitForResponse(r => r.url() === first && r.status() === status);
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Promise.all([received, pending.promise]);
+    await check(release.resolve);
+  } finally {
+    release.resolve(503);
+    await page.unroute(other, hold);
+  }
+}
+
+scenario("社員管理で403が先着したら、次の取得が先に完了しても以前の確認に戻らない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const search = page.getByRole("searchbox");
+  for (const first of [employeeApi, grantApi]) {
+    await search.fill("waiting");
+    await employeeAction(page, "waiting").click();
+    await button(dialog, "キャンセル").waitFor();
+    await withPendingDirectoryRead(page, first, 403, async release => {
+      await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor({ timeout: 3000 });
+      assert.equal(await page.locator("main li").count(), 0);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await search.waitFor();
+      release(401);
+      await page.waitForLoadState("networkidle");
+      assert.equal(page.url(), base + "/employees");
+      assert.equal(await search.inputValue(), "");
+      assert.equal(await dialog.count(), 0);
+    });
+  }
+});
+
+scenario("社員管理で401が先着したら、もう一方が保留中でもログインへ戻る", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await employeeAction(page, "waiting").click();
+  await button(dialog, "キャンセル").waitFor();
+  await withPendingDirectoryRead(page, grantApi, 401, async () => {
+    await page.waitForURL(base + "/login", { timeout: 4000 });
+    await button(page, "ログイン").waitFor();
+  });
+});
+
+scenario("社員管理で保存中に403を受けたら遅い保存結果を破棄し、同じ取得の401を優先する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const saving = Promise.withResolvers(), releaseSave = Promise.withResolvers();
+  let saves = 0;
+  await page.route(grantApi, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    saves++;
+    saving.resolve();
+    await releaseSave.promise;
+    await route.fulfill({ status: 204 }).catch(() => {});
+  });
+  try {
+    await employeeAction(page, "waiting").click();
+    await button(dialog, "付与を確定").click();
+    await saving.promise;
+    await withPendingDirectoryRead(page, employeeApi, 403, async release => {
+      await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor({ timeout: 3000 });
+      assert.equal(await page.locator("main li").count(), 0);
+      assert.equal(await page.locator('a[href="/"]:visible').count(), 1);
+      releaseSave.resolve();
+      release(401);
+      await page.waitForURL(base + "/login", { timeout: 4000 });
+      assert.equal(saves, 1);
+    });
+  } finally {
+    releaseSave.resolve();
+  }
+});
+
+scenario("社員管理の確認中に上の行が増減しても、再試行とキャンセル後に操作元の位置を保つ", async ({ page, api, dialog }) => {
+  const data = await (await api.get(employeeApi)).json();
+  const extra = Array.from({ length: 30 }, (_, i) => ({
+    employeeId: crypto.randomUUID(), employeeCode: "row" + i, name: "位置確認" + i,
+  }));
+  const original = [...data.employees, ...extra];
+  let employees = original;
+  await page.route(employeeApi, route => route.fulfill({ json: { ...data, employees } }));
+  await openEmployees(page);
+  const code = "row15";
+  const trigger = employeeAction(page, code);
+  const row = page.locator("main li").filter({ has: page.getByText(code, { exact: true }) });
+  for (const mobile of [true, false]) {
+    await page.setViewportSize(mobile ? { width: 320, height: 580 } : { width: 1280, height: 860 });
+    await trigger.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const top = await row.evaluate(el => el.getBoundingClientRect().top);
+    await trigger.click();
+    await button(dialog, "キャンセル").waitFor();
+    employees = mobile ? [{ employeeId: crypto.randomUUID(), employeeCode: "added", name: "追加" }, ...original] : original;
+    if (!mobile) await page.route(employeeApi, route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    if (!mobile) await button(page, "再試行").click();
+    await page.waitForFunction(count => document.querySelectorAll("main li").length === count, employees.length);
+    await button(dialog, "キャンセル").waitFor();
+    assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
+    assert.ok(Math.abs(await row.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+    if (mobile) await page.keyboard.press("Escape");
+    else await button(dialog, "キャンセル").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await trigger.evaluate(el => el === document.activeElement));
+    assert.ok(Math.abs(await row.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+  }
+});
