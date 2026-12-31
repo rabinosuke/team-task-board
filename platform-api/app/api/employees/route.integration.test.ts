@@ -13,7 +13,9 @@ import { employeeRegistrationOperations as operations } from "@/db/schema/employ
 import { adminEvents } from "@/db/schema/admin-events";
 import { hashPassword } from "@/lib/auth/password";
 import { authenticateEmployee } from "@/platform/auth/authenticate-employee";
+import { csvByteLimit, csvHeader } from "@team-task-board/contracts/employees";
 import { GET, POST } from "./route";
+import { POST as importEmployees } from "./import/route";
 
 function request(token: string) {
   return GET(new NextRequest("http://platform/api/employees", {
@@ -32,7 +34,7 @@ type Fixture = {
   token: string;
 };
 
-async function withDirectory(run: (fixture: Fixture) => Promise<void>) {
+async function withDirectory(run: (fixture: Fixture) => Promise<void>, memberCode = "002") {
   const db = await openTestSetupDb("test_app");
   const operator = randomUUID(), company = randomUUID(), other = randomUUID();
   const admin = randomUUID(), member = randomUUID(), outsider = randomUUID();
@@ -44,7 +46,7 @@ async function withDirectory(run: (fixture: Fixture) => Promise<void>) {
       })));
       await tx.insert(employees).values([admin, member, outsider].map(id => ({
         id, companyId: id === outsider ? other : company, isCompanyAdmin: id === admin,
-        employeeCode: id === admin ? "001" : "002", fullName: "同名", email: id + "@example.test",
+        employeeCode: id === admin ? "001" : memberCode, fullName: "同名", email: id + "@example.test",
         passwordHash: "unused", activatedAt: new Date(),
       })));
     });
@@ -116,10 +118,10 @@ function registration({ admin, member, token, company, db }: Fixture) {
       "Idempotency-Key": options.id ?? key, "Sec-Fetch-Site": options.site ?? "same-origin",
     },
   }));
-  const count = async (n: number) => {
+  const count = async (n: number, operationCount = n) => {
     expect(await db.select().from(employees).where(eq(employees.companyId, company))).toHaveLength(n + 2);
     expect(await db.select().from(adminEvents).where(eq(adminEvents.companyId, company))).toHaveLength(n);
-    expect(await db.select().from(operations).where(inArray(operations.actorEmployeeId, [admin, member]))).toHaveLength(n);
+    expect(await db.select().from(operations).where(inArray(operations.actorEmployeeId, [admin, member]))).toHaveLength(operationCount);
   };
   return { input, key, send, count };
 }
@@ -253,12 +255,30 @@ dbTest("入口で管理者と照合した後もDBの現在の資格を確認し�
     await count(1);
   }));
 
+function sendCsv(fixture: Fixture, content: string, key: string, headers: Record<string, string> = {}) {
+  return importEmployees(new NextRequest("http://platform/api/employees/import", {
+    method: "POST", body: content,
+    headers: {
+      Cookie: EMPLOYEE_SESSION_COOKIE_NAME + "=" + fixture.token, "Content-Type": "text/csv",
+      "Idempotency-Key": key, "Sec-Fetch-Site": "same-origin", "X-Expected-Viewer-Employee-Id": fixture.admin,
+      ...headers,
+    },
+  }));
+}
+
+const batch = csvHeader + "\n0003,同名,employee@example.test\n004,山田,b@example.test";
+
 // 先行POSTの業務処理と履歴登録が終わった時点で、実トランザクションの確定だけを保留する。
 for (const sameOperation of [true, false]) {
   for (const rollback of [false, true]) {
     const label = (sameOperation ? "同一操作の再送" : "別操作で同じ社員ID") + (rollback ? "・先行取消" : "・先行確定");
-    dbTest("社員登録のロック待ち " + label, () => withDirectory(async fixture => {
+    const cases = sameOperation ? ["手入力", "CSV"] : ["手入力", "CSV", "手入力→CSV", "CSV→手入力", "CSV逆順"];
+    dbTest.each(cases)("社員登録のロック待ち %s " + label, mode => withDirectory(async fixture => {
       const { input, send, key, count } = registration(fixture);
+      const firstCsv = mode === "CSV" || mode === "CSV→手入力" || mode === "CSV逆順";
+      const secondCsv = mode === "CSV" || mode === "手入力→CSV" || mode === "CSV逆順";
+      const secondCode = mode === "CSV逆順" ? "004" : "005";
+      const overlap = csvHeader + "\n" + secondCode + ",後続,c@example.test\n0003,後続の登録,employee@example.test";
       const database = getDb();
       const transact = database.transaction.bind(database);
       const secondId = sameOperation ? key : randomUUID();
@@ -271,7 +291,8 @@ for (const sameOperation of [true, false]) {
         transact(async tx => {
           const saved = await work(tx);
           if (saved !== "created") throw new Error("先行の社員登録が未完了です");
-          pending = send(secondInput, { id: secondId });
+          pending = secondCsv ? sendCsv(fixture, sameOperation ? batch : overlap, secondId)
+            : send(secondInput, { id: secondId });
           await vi.waitFor(async () => {
             const { rows } = await tx.execute<{ waiting: boolean }>(sql`
               select exists (
@@ -288,19 +309,29 @@ for (const sameOperation of [true, false]) {
           return saved;
         }, options));
       try {
-        const first = await send();
+        const first = await (firstCsv ? sendCsv(fixture, batch, key) : send());
         const second = await pending;
         expect(observed).toBe(true);
         expect(first.status).toBe(rollback ? 503 : 204);
         expect(second?.status).toBe(rollback || sameOperation ? 204 : 409);
         expect(second?.headers.get("Idempotency-Replayed")).toBe(!rollback && sameOperation ? "true" : null);
-        if (second?.status === 409) expect(await second.json()).toEqual({ code: "employee_code_taken" });
-        await count(1);
+        if (second?.status === 409) expect(await second.json()).toEqual(secondCsv
+          ? { code: "employee_code_taken", lines: mode === "CSV逆順" ? [2, 3] : [3] } : { code: "employee_code_taken" });
+        const savedCsv = rollback ? secondCsv : firstCsv;
+        await count(savedCsv ? 2 : 1, 1);
         const [record] = await fixture.db.select().from(operations).where(eq(operations.actorEmployeeId, fixture.admin));
         expect(record.operationId).toBe(rollback ? secondId : key);
-        const [event] = await fixture.db.select().from(adminEvents).where(eq(adminEvents.companyId, fixture.company));
-        if (!event.targetEmployeeId) throw new Error("管理履歴に対象社員がありません");
-        const [target] = await fixture.db.select().from(employees).where(eq(employees.id, event.targetEmployeeId));
+        const events = await fixture.db.select().from(adminEvents).where(eq(adminEvents.companyId, fixture.company));
+        const targets = await fixture.db.select().from(employees).where(inArray(employees.id, events.map(e => e.targetEmployeeId!)));
+        const target = targets.find(row => row.employeeCode === input.employeeCode);
+        const expectedCodes = savedCsv ? [input.employeeCode, !sameOperation && rollback ? secondCode : "004"]
+          : [input.employeeCode];
+        expect(targets.map(row => row.employeeCode).sort()).toEqual(expectedCodes);
+        expect(events.every(event => event.actorEmployeeId === fixture.admin && event.eventType === "employee_registered")).toBe(true);
+        if (savedCsv) {
+          expect(targets.find(row => row.employeeCode === expectedCodes[1])?.fullName)
+            .toBe(!sameOperation && rollback ? "後続" : "山田");
+        }
         expect(target).toMatchObject({
           companyId: fixture.company, employeeCode: input.employeeCode, fullName: rollback ? secondInput.name : input.name,
         });
@@ -350,3 +381,74 @@ dbTest("旧IDを変更せず同一会社のNFC重複を拒否。ログインは�
     await add("カ\u3099-10", other);
     expect((await send({ ...input, employeeCode: "ガ-10" })).status).toBe(204);
   }));
+
+dbTest("CSVは他社のIDと競合せず、社員全員に未招待の履歴を残す。操作IDを手入力と取り違えない", () =>
+  withDirectory(async fixture => {
+    const { db, company, other, admin } = fixture;
+    const { key, send, count } = registration(fixture);
+    await db.insert(employees).values({ companyId: other, employeeCode: "004", fullName: "他社", email: "b@example.test" });
+    const result = await sendCsv(fixture, batch, key);
+    expect(result.status).toBe(204);
+    expect(result.headers.get("Cache-Control")).toBe("no-store");
+    const rows = (await db.select().from(employees).where(eq(employees.companyId, company)))
+      .filter(r => r.employeeCode === "0003" || r.employeeCode === "004");
+    const events = await db.select().from(adminEvents).where(eq(adminEvents.companyId, company));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({ passwordHash: null, invitedAt: null, activatedAt: null, isCompanyAdmin: false,
+        fullName: row.employeeCode === "004" ? "山田" : "同名",
+        email: row.employeeCode === "004" ? "b@example.test" : "employee@example.test" });
+      expect(events.find(event => event.targetEmployeeId === row.id)).toMatchObject({
+        actorEmployeeId: admin, eventType: "employee_registered", teamId: null, beforeValues: null,
+        afterValues: { invitationStatus: "uninvited", isCompanyAdmin: false },
+      });
+    }
+    expect((await sendCsv(fixture, batch.replace("山田", " 山田 "), key)).headers.get("Idempotency-Replayed")).toBe("true");
+    for (const response of [await send(), await sendCsv(fixture, batch.replace("山田", "変更"), key)]) {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ code: "operation_reused" });
+    }
+    await count(2, 1);
+  }));
+
+dbTest("CSVの登録者と送信元・形式・行を検査し、1行でも不正なら保存せず入力値を応答に含めない", () =>
+  withDirectory(async fixture => {
+    const { member } = fixture;
+    const { key, count } = registration(fixture);
+    const post = (headers: Record<string, string>) => sendCsv(fixture, batch, key, headers);
+    const session = await createEmployeeSession(member);
+    expect((await post({ Cookie: "" })).status).toBe(401);
+    expect((await post({ Cookie: EMPLOYEE_SESSION_COOKIE_NAME + "=" + session.token, "X-Expected-Viewer-Employee-Id": member })).status).toBe(403);
+    expect((await post({ "X-Expected-Viewer-Employee-Id": member })).status).toBe(403);
+    expect((await post({ "Sec-Fetch-Site": "same-site" })).status).toBe(403);
+    for (const header of ["Idempotency-Key", "Content-Type", "X-Expected-Viewer-Employee-Id"]) {
+      expect((await post({ [header]: "" })).status).toBe(400);
+    }
+    expect((await sendCsv(fixture, "x".repeat(csvByteLimit + 1), key)).status).toBe(413);
+    const invalid = await sendCsv(fixture, batch + "\n004,別名,bad", key);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ code: "invalid_csv", issues: [
+      { line: 4, code: "email" }, { line: 3, code: "repeated" }, { line: 4, code: "repeated" },
+    ] });
+    await count(0);
+  }));
+
+dbTest("CSVで複数の既存IDと競合したら行番号を返し、新規の社員・履歴・操作も取り消す", () =>
+  withDirectory(async fixture => {
+    const { key, count } = registration(fixture);
+    const collision = await sendCsv(fixture, batch + "\n001,管理,a@example.test\nガ,既存,b@example.test", key);
+    expect(collision.status).toBe(409);
+    expect(await collision.json()).toEqual({ code: "employee_code_taken", lines: [4, 5] });
+    await count(0);
+    const actor = vi.spyOn(adminEvents.actorEmployeeId, "mapToDriverValue").mockReturnValueOnce(randomUUID());
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await sendCsv(fixture, batch, key)).status).toBe(503);
+      await count(0);
+    } finally {
+      actor.mockRestore();
+      log.mockRestore();
+    }
+    expect((await sendCsv(fixture, batch, key)).status).toBe(204);
+    await count(2, 1);
+  }, "カ\u3099"));

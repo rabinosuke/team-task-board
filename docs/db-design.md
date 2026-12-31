@@ -131,10 +131,10 @@ erDiagram
 | 社員登録日時 | `created_at` | 日時 | ○ | 手入力またはCSVで登録した時刻 |
 
 - `UNIQUE (company_id, employee_code)` で同じ会社内の社員IDの重複を防ぐ。複合FKの参照用に `UNIQUE (company_id, id)` も持つ。
-- 手入力登録の社員IDは[共通の入力検査](../packages/contracts/src/employee-registration.ts)を通した文字列を保存する。先頭の0と途中の単独の半角スペースは保持する。既存の行は一括変換せず、画面の空白・不可視文字の表示記号を保存や一意性の判定に使わない。
+- 手入力・CSV登録の社員IDは[共通の入力検査](../packages/contracts/src/employee-registration.ts)を通した文字列を保存する。先頭の0と途中の単独の半角スペースは保持する。既存の行は一括変換せず、画面の空白・不可視文字の表示記号を保存や一意性の判定に使わない。
 - 招待状況は日時から判定する。利用開始日時があれば「利用開始済み」、招待メール送信日時だけがあれば「招待済み」、どちらも空欄なら「未招待」。
 - [社員一覧](../platform-api/platform/employees/list-employees.ts)ではセッション・管理者資格の照合と社員の検索に同じ読み取り専用トランザクション（REPEATABLE READ）を使う。照合後に別接続で確定した登録は次回の検索から反映する。この読み取り時点は共通基盤の1回の応答に適用する。
-- CSV取込は全行を確認して新規登録をまとめて確定する。重複が確定時に見つかった場合も、取込全体を取り消す。
+- [CSV取込](employee-csv.md)は全行を確認して新規登録をまとめて確定する。重複が確定時に見つかった場合も、取込全体を取り消す。
 
 ### 社員登録の操作記録 `employee_registration_ops`
 
@@ -144,15 +144,25 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | 操作した社員 | `actor_employee_id` | UUID | ○ | 複合PK、FK → `employees.id` |
 | 操作ID | `operation_id` | UUID | ○ | 複合PK。結果不明時の再送で維持 |
-| 登録内容のハッシュ | `operation_hash` | 文字列 | ○ | 会社内部ID・社員ID・氏名・メールアドレスを順にJSON配列化してSHA-256で照合 |
+| 登録内容のハッシュ | `operation_hash` | 文字列 | ○ | 手入力は会社内部ID・社員ID・氏名・メールアドレス、CSVは会社内部ID・`csv`・行順の3項目のオブジェクト配列をJSON配列化してSHA-256で照合 |
 
-[社員IDの照合](../platform-api/platform/employees/register-employee.ts)では、前後の空白を除いてNFCにそろえた社員IDを操作記録の照合と新規保存に使う。旧データに対しては同じ会社の `normalize(employee_code, NFC)` を比較し、正準等価な行が存在すれば登録を拒否する。新規同士の同時送信では同じ値が一意制約で競合する。既存の行・適用済みSQLは変更しない。今後、CSV等の登録経路を追加するときもこの保存規則を共用する。
+[社員IDの照合](../platform-api/platform/employees/register-employee.ts)では、前後の空白を除いてNFCにそろえた社員IDを操作記録の照合と新規保存に使う。旧データに対しては同じ会社の `normalize(employee_code, NFC)` を比較し、正準等価な行が存在すれば登録を拒否する。新規同士の同時送信では同じ値が一意制約で競合する。既存の行・適用済みSQLは変更しない。手入力とCSVでこの保存処理を共用する。CSVは社員ID順にまとめて挿入し、操作記録は1回につき1件とする。
 
 [ログイン](../platform-api/platform/auth/find-employee-for-login.ts)は会社と社員IDの完全一致を先に検索する。見つからないときだけ同じ読み取り専用トランザクションでNFCが一致する社員を最大2件取得し、1件ならその社員に限りパスワードを照合する。完全一致で認証に失敗した場合に別の社員へ切り替えない。
 
 管理者の資格を確認して操作を予約し、同じ操作の同時送信は先行処理の確定を待つ。確定済みの場合、同一内容なら成功、異なる内容なら競合を返す。社員IDの重複や管理履歴の登録失敗時は操作の予約も取り消す。
 
-同じ操作ID・同じ内容では操作記録の主キー、別の操作ID・同じ会社と社員IDでは社員の一意制約で競合する。先行処理が確定したら前者は再送成功、後者は社員ID重複となる。先行処理が取り消されたら、どちらも後続が新規登録できる。[実DBの結合テスト](../platform-api/app/api/employees/route.integration.test.ts)は待機中に別接続から3種類の行が見えず、終了後に各1件だけが残ることを確認する。
+同じ操作ID・同じ内容では操作記録の主キー、別の操作ID・同じ会社と社員IDでは社員の一意制約で競合する。先行処理が確定したら前者は再送成功、後者は社員ID重複となる。先行処理が取り消されたら、どちらも後続が新規登録できる。
+
+新規登録する人数をNとする。手入力はN＝1、CSVはN＝1〜1,000。以下は今回の操作による増分。
+
+| 状態 | 操作記録 | 社員 | 管理履歴 |
+| --- | ---: | ---: | ---: |
+| 確定前に別の接続から見える件数 | 0 | 0 | 0 |
+| 新規登録が確定 | 1 | N | N |
+| 確定済みの操作を再送、または競合・失敗による取り消し | 0 | 0 | 0 |
+
+[実DBの結合テスト](../platform-api/app/api/employees/route.integration.test.ts)では、手入力とCSVの先行順を入れ替え、CSV同士は対象を逆順にした場合も試す。ロック待ちを確認してから先行処理を確定または取り消す。最終件数のNは確定した側の登録人数とし、社員・履歴の対象と、競合したCSVの元の行番号まで照合する。
 
 ### 運営者アカウント `operators`
 
@@ -378,7 +388,7 @@ erDiagram
 
 [0019](../platform-api/drizzle/0019_team_settings.sql) で[管理操作履歴](../platform-api/db/schema/admin-events.ts)と設定の版を追加した。[メンバー管理](team-members.md)では新規追加・除外・再加入に `member_added`・`member_removed`・`member_rejoined` を使い、解除した個別権限を変更前の値に保存する。役割変更は `member_role_changed` に変更前後の役割を1件記録する。個別権限の付与・解除履歴は増やさない。[操作ルールと個別権限の変更](team-settings.md)も記録する。ルール変更は `team_rules_changed`、個別の付与・解除は `permission_granted`・`permission_revoked`。同じ保存のルール変更はまとめて1件、個別権限は社員・操作ごとに1件記録する。両APIとも履歴の参照・変更・削除はできない。
 
-手入力登録では `employee_registered` を社員と同時に1件記録する。対象社員・操作者を内部IDで記録し、変更後の値に `invitationStatus: "uninvited"` と `isCompanyAdmin: false` を残す。氏名とメールアドレスは複製しない。
+手入力・CSV登録では `employee_registered` を対象社員1人につき1件、社員と同時に記録する。対象社員・操作者を内部IDで記録し、変更後の値に `invitationStatus: "uninvited"` と `isCompanyAdmin: false` を残す。氏名とメールアドレスは複製しない。
 
 | 日本語名 | カラム | 型 | 必須 | キー・用途 |
 | --- | --- | --- | --- | --- |

@@ -155,11 +155,29 @@ flowchart TD
     Register -->|操作IDの別内容での再利用、一覧に戻る| GrantReload
     Register -->|401| Login
     Register -->|403| GrantReset
-    Employees --> CSV["CSV取込"]
+    Employees -->|CSVで登録| CSV["CSV取込"]
     Employees --> Invite["招待管理"]
-    CSV -->|ファイルを選ぶ| CSVReview["取込内容の確認"]
-    CSVReview -->|登録完了| CSVResult["登録結果"]
-    CSVResult -->|閉じる| CSV
+    CSV -->|ファイルを読み取り・社員と権限を再取得| CSVReview["取込内容の確認"]
+    CSV -->|容量超過・読み込み失敗、送信せず再選択を案内| CSV
+    CSV -->|キャンセル・Esc| Employees
+    CSVReview -->|不備のある行を確認して再選択| CSVReview
+    CSVReview -->|キャンセル・Esc| Employees
+    CSVReview -->|全行に不備なし・登録する| Import["全員と履歴を一括保存"]
+    Import -->|409・登録済みIDとの競合、全件取消・一覧再取得| CSVReview
+    Import -->|400・送信した行と照合できる不備| CSVReview
+    Import -->|400・照合できない不備、413・容量超過で再選択を案内| CSV
+    Import -->|結果不明| RetryCSV["ファイルと操作IDを保持"]
+    RetryCSV -->|同じ内容で再送| Import
+    RetryCSV -->|一覧に戻る・Esc| GrantReload
+    Import -->|操作IDの再利用・一覧に戻る| GrantReload
+    Import -->|401| Login
+    Import -->|403| GrantReset
+    Import -->|登録完了・再送受付済み、一覧を更新| CSVResult["登録結果"]
+    CSVReview -->|一覧取得失敗| ReviewFailed["不備の案内を保持して内容を隠す"]
+    ReviewFailed -->|取得だけ再試行・同じ本人で照合| CSVReview
+    CSVResult -->|一覧取得失敗| ResultFailed["登録結果と一覧取得エラーを区別"]
+    ResultFailed -->|取得だけ再試行・同じ本人で復帰| CSVResult
+    CSVResult -->|閉じる・Esc| CSV
 
     Company -.-> InviteMail["招待メール"]
     Invite -.-> InviteMail

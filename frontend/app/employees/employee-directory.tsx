@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { grantMessages, grantResult } from "./grant-result";
 import { employeeCodeLabel, employeeNameLabel } from "./employee-label";
 import { directoryMessages, type AccessDenied, type DirectoryStage } from "./directory-save";
+import EmployeeCsvImport from "./employee-csv-import";
 import EmployeeRegistration from "./employee-registration";
 import { saveGrant, type Directory, type EmployeeRow } from "./employees-api";
 import EmployeeList from "./employee-list";
@@ -13,15 +14,16 @@ type Props = {
   busy: boolean;
   openerRef: RefObject<HTMLButtonElement | null>;
   flightRef: RefObject<AbortController | null>;
-  report: (stage: DirectoryStage | null) => void;
+  report: (stage: DirectoryStage | null, csvOpen?: boolean) => void;
   refresh: (denied?: AccessDenied) => void;
 };
 type Notice = { warning: string } | { uncertain: string } | { changed: EmployeeRow }
+  | { csvCodes: Set<string> }
   | { registered: Pick<EmployeeRow, "employeeCode" | "name">; replayed: boolean };
 const conflict = "社員情報または権限が変わりました。最新の一覧を確認してください。";
 
 export default function EmployeeDirectory({ data, ready, busy, openerRef, flightRef, report, refresh }: Props) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"manual" | "csv" | null>(null);
   const [listVersion, setListVersion] = useState(0);
   const [target, setTarget] = useState<EmployeeRow | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -35,6 +37,8 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
     row.name === registration.registered.name);
   const uncertain = notice && "uncertain" in notice ? notice.uncertain : null;
   const found = uncertain && data.employees.some(row => row.employeeCode === uncertain);
+  const csvCodes = notice && "csvCodes" in notice ? notice.csvCodes : null;
+  const matches = csvCodes && data.employees.filter(row => csvCodes.has(row.employeeCode)).length;
   const warning = notice && "warning" in notice ? notice.warning : null;
 
   // 保存後に別の変更が確認できたら、再び同じ状態になっても前の成功案内を復活させない。
@@ -54,6 +58,14 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
     if (!notice && button.isConnected) button.focus();
     else heading.current?.focus();
   }, [ready, adding, target, notice, openerRef]);
+
+  function openRegistration(button: HTMLButtonElement, mode: "manual" | "csv") {
+    if (!ready || flightRef.current || target || adding) return;
+    openerRef.current = button;
+    setNotice(null);
+    report(null);
+    setAdding(mode);
+  }
 
   async function submit() {
     if (!target || !ready || flightRef.current) return;
@@ -90,7 +102,7 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
           <h1 tabIndex={-1} ref={heading} className="text-2xl font-bold outline-none sm:text-3xl">社員管理</h1>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => {
-              if (!uncertain) setNotice(null);
+              if (!uncertain && !csvCodes) setNotice(null);
               refresh();
             }} disabled={busy}
               className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900">
@@ -99,13 +111,15 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
               </svg>
               一覧を更新
             </button>
-            <button type="button" disabled={busy} onClick={event => {
-              if (!ready || flightRef.current || target) return;
-              openerRef.current = event.currentTarget;
-              setNotice(null);
-              report(null);
-              setAdding(true);
-            }} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={event => openRegistration(event.currentTarget, "csv")}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-sky-300 bg-white px-3 py-2.5 text-sm font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-300">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" className="size-4">
+                <path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5" />
+              </svg>
+              CSVで登録
+            </button>
+            <button type="button" disabled={busy} onClick={event => openRegistration(event.currentTarget, "manual")}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50">
               <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" className="size-4">
                 <path d="M10 3v14M3 10h14" />
               </svg>
@@ -122,6 +136,10 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
       {uncertain && <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-4 text-sm wrap-anywhere text-amber-900">
         登録結果を確認できません。社員ID「<bdi>{employeeCodeLabel(uncertain)}</bdi>」
         {found ? "は一覧にあります。氏名を確認してください。" : "は現在の一覧にありません。処理中の可能性があります。時間をおいて一覧を更新してください。"}
+      </p>}
+      {csvCodes && <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+        登録結果を確認できません。現在の一覧にはCSVの社員IDが{csvCodes.size}件中{matches}件あります。
+        処理中や別の登録の可能性があります。時間をおいて一覧を更新し、氏名を確認してください。
       </p>}
       {registration && (added ? (
         <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-4 text-sm wrap-anywhere text-emerald-900">
@@ -140,10 +158,21 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
           setTarget(employee);
         }} />
       </div>
-      {adding && <EmployeeRegistration viewer={data.viewerEmployeeId} ready={ready} flightRef={flightRef}
+      {adding === "csv" && <EmployeeCsvImport data={data} ready={ready} flightRef={flightRef}
+        report={stage => report(stage, true)} refresh={refresh} resetList={() => setListVersion(n => n + 1)}
+        cancel={exit => {
+          setAdding(null);
+          report(exit?.stage ?? null);
+          if (exit) {
+            setNotice(exit.stage === "uncertain" ? { csvCodes: exit.codes } : { warning: directoryMessages.reused });
+            setListVersion(n => n + 1);
+            refresh();
+          }
+        }} />}
+      {adding === "manual" && <EmployeeRegistration viewer={data.viewerEmployeeId} ready={ready} flightRef={flightRef}
         report={report} denied={refresh}
         cancel={exit => {
-          setAdding(false);
+          setAdding(null);
           if (exit.kind === "cancel") {
             report(null);
             if (exit.refresh) refresh();
@@ -160,7 +189,7 @@ export default function EmployeeDirectory({ data, ready, busy, openerRef, flight
           refresh();
         }}
         complete={(registered, replayed) => {
-          setAdding(false);
+          setAdding(null);
           setNotice({ registered, replayed });
           setListVersion(n => n + 1);
           refresh();

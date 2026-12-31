@@ -41,21 +41,36 @@ function validEmail(email: string) {
   return labels.length >= 2 && labels.every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
 }
 
+// 手入力では項目別の文言、CSVでは行番号と理由コードを使う。入力値は理由に含めない。
+export const registrationMessages = {
+  employeeCode: "社員IDを64文字以内の1行で入力してください。",
+  invisibleCode: "社員IDに表示されない文字は使えません。",
+  codeSpace: "社員IDの途中の空白は半角スペース1個にしてください。",
+  name: "氏名に表示できる文字を入力してください。",
+  nameLength: "氏名は100文字以内で入力してください。",
+  email: "メールアドレスを正しい形式で入力してください。",
+};
+
 export function validateRegistration(fields: Record<keyof RegistrationFields, unknown>) {
   const employeeCode = normalizeEmployeeCode(line(fields.employeeCode));
   const name = line(fields.name);
   const email = line(fields.email);
   const errors: RegistrationErrors = {};
-  if (!employeeCode || Array.from(employeeCode).length > 64) errors.employeeCode = "社員IDを64文字以内の1行で入力してください。";
-  else if (!hasVisibleText(employeeCode) || (typeof fields.employeeCode === "string" && hasInvisibleCodeCharacter(fields.employeeCode))) {
-    errors.employeeCode = "社員IDに表示されない文字は使えません。";
-  } else if (/ {2}|[^\S ]/u.test(employeeCode)) {
-    errors.employeeCode = "社員IDの途中の空白は半角スペース1個にしてください。";
+  const reasons: (keyof typeof registrationMessages)[] = [];
+  function reject(field: keyof RegistrationFields, code: keyof typeof registrationMessages) {
+    errors[field] = registrationMessages[code];
+    reasons.push(code);
   }
-  if (!hasVisibleText(name)) errors.name = "氏名に表示できる文字を入力してください。";
-  else if (Array.from(name).length > 100) errors.name = "氏名は100文字以内で入力してください。";
-  if (!validEmail(email)) errors.email = "メールアドレスを正しい形式で入力してください。";
-  if (Object.keys(errors).length) return { ok: false, errors } as const;
+  if (!employeeCode || Array.from(employeeCode).length > 64) reject("employeeCode", "employeeCode");
+  else if (!hasVisibleText(employeeCode) || (typeof fields.employeeCode === "string" && hasInvisibleCodeCharacter(fields.employeeCode))) {
+    reject("employeeCode", "invisibleCode");
+  } else if (/ {2}|[^\S ]/u.test(employeeCode)) {
+    reject("employeeCode", "codeSpace");
+  }
+  if (!hasVisibleText(name)) reject("name", "name");
+  else if (Array.from(name).length > 100) reject("name", "nameLength");
+  if (!validEmail(email)) reject("email", "email");
+  if (reasons.length) return { ok: false, errors, reasons } as const;
   return { ok: true, fields: { employeeCode, name, email } } as const;
 }
 

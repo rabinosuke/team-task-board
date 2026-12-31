@@ -53,7 +53,7 @@ docker compose up -d
 | ブラウザからのアクセス | 転送先 |
 | --- | --- |
 | `/login`、`/`、`/employees`、`/teams/{teamId}/board` | `frontend` |
-| `/api/auth/` 配下と `/api/employees` | `platform-api` |
+| `/api/auth/` 配下、`/api/employees`、`/api/employees/import` | `platform-api` |
 | `/api/teams` とその配下、`/api/team-creation-grants` | `task-board-api` |
 
 チーム一覧・ボード・完了済み一覧を描画するときは、フロントのNext.jsサーバーがDocker内のボードAPIに直接問い合わせます。ボードAPIは共通基盤でセッションを確認し、DBから所属とチケットを取得します。`/internal/` は外部からアクセスできません。
@@ -68,11 +68,21 @@ docker compose up -d
 
 [0023](platform-api/drizzle/0023_register_employee.sql) まで適用し、両APIとNginxの[転送設定](docker/nginx/default.conf)を反映してからフロントを更新します。起動中の開発環境では `docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で設定を確認して反映できます。
 
-会社管理者でログインし、チーム一覧の「社員管理」から[社員一覧](http://localhost:3000/employees)を開きます。未所属の社員にも権限を付与・解除できます。変更後は本人のチーム一覧のタブに戻り、自動で再取得された「チームを作成（準備中）」の表示を確認します。保存後に一覧の取得だけが失敗したら、表示された保存結果を確認して「再試行」で一覧だけを読み直します。同じ社員がタブに戻ると、閲覧中の行と検索位置を復元します。社員が交代した場合や権限を失った場合は確認中の操作を破棄します。CSV取込・招待・チーム作成画面は後続の工程です。[詳細設計と確認項目](docs/employee-management.md)を参照してください。
+会社管理者でログインし、チーム一覧の「社員管理」から[社員一覧](http://localhost:3000/employees)を開きます。未所属の社員にも権限を付与・解除できます。変更後は本人のチーム一覧のタブに戻り、自動で再取得された「チームを作成（準備中）」の表示を確認します。保存後に一覧の取得だけが失敗したら、表示された保存結果を確認して「再試行」で一覧だけを読み直します。同じ社員がタブに戻ると、閲覧中の行と検索位置を復元します。社員が交代した場合や権限を失った場合は確認中の操作を破棄します。招待・チーム作成画面は後続の工程です。[詳細設計と確認項目](docs/employee-management.md)を参照してください。
 
 ### 社員の手入力登録
 
 会社管理者が[社員管理](http://localhost:3000/employees)で「社員を追加」を開き、社員ID・氏名・メールアドレスを入力します。「登録する」を押すと、一覧に未招待で登録した旨を表示します。メールは送信されません。社員IDの途中の空白は半角スペース1個ずつ使えます。濁点の結合方法だけが違うIDは同じ会社に重複登録できません。貼り付けるときも1項目ずつ1行で入力します。登録結果が分からない場合は「一覧に戻る」で検索と絞り込みが解除され、再送せずに最新の一覧で社員IDを確認できます。重複や結果不明時の動作は[社員登録の詳細設計](docs/employee-registration.md)にまとめています。既存の `/api/employees` の転送設定を使います。
+
+### 社員のCSV取込
+
+[社員管理](http://localhost:3000/employees)の「CSVで登録」でテンプレートを取得できます。「社員ID」「氏名」「メールアドレス」の3列をUTF-8またはShift_JISで保存します。先頭の0を残すには、表計算ソフトで社員IDを文字列として扱います。上限は1 MiB、ヘッダーを除いて1,000人です。
+
+ファイルを選択して行番号と内容を確認します。重複や不備があれば全件が止まります。訂正後に「CSVを選び直す」を押します。「登録する」で全員が未招待になり、「閉じる」で選択画面に戻ります。
+
+登録完了後に一覧の取得だけが失敗したら「再試行」で一覧を読み直します。登録結果が不明なときだけ「同じ内容で再送」を使います。すでに登録が確定していれば二重に登録されません。[詳細設計と確認項目](docs/employee-csv.md)を参照してください。
+
+手入力登録の0023まで適用済みならDBの変更は不要です。既に開発環境が動いている場合は共通基盤APIとフロントの反映後、`docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で転送先を反映します。
 
 ### チーム設定とメンバー管理
 
@@ -175,7 +185,7 @@ npm install --prefix "$HOME/.cache/team-task-board-browser" playwright@1.62.1
 NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browser/check.sh
 ```
 
-[社員登録のテスト](docs/employee-registration.md)だけを新しいテスト環境で確認する場合は `bash docker/browser/check.sh --test-name-pattern='^社員登録'` を使います。Playwrightの場所は上と同じです。
+[社員登録のテスト](docs/employee-registration.md)だけを新しいテスト環境で確認する場合は `bash docker/browser/check.sh --test-name-pattern='^社員登録'` を使います。[CSV取込](docs/employee-csv.md)は `bash docker/browser/check.sh --test-name-pattern='^社員CSV'` で確認します。Playwrightの場所は上と同じです。
 
 直接起票・申請のキャンセル、×、Esc、同姓同名の担当候補、起票・添付追加の応答喪失と再送、保存後の詳細取得、再開・アーカイブ・解除、スマホ幅の申請とPC幅の承認を確認します。さらに、別画面から戻った後の遅延応答、カード移動中の操作、長文編集、競合した下書きの復元、同名ファイル、絞り込みと担当変更、取り下げの連続タップ、申請一覧のフォーカス、脱退後の再開と却下、本文サイズの境界を確認します。[設定画面の単体テスト](frontend/test/settings-model.test.mjs)は `docker compose exec -T frontend node --test test/settings-model.test.mjs` で実行します。ブラウザでは別タブのログイン交代、承認・起票権限解除後の履歴移動、未保存と保存中の離脱、入力エラーの対象表示も確認します。設定画面では9種類の個別権限の付与と解除、競合、通信切断、画面を開き直したときの状態も確認します。メンバー管理では追加・キャンセル・引き継ぎ・除外・再加入、リーダーの交代と個別権限の維持、競合、別タブでの社員交代、応答喪失とスマホ表示も検証します。自己脱退・降格後の移動先、再試行とキャンセル後のフォーカス、利用開始済みリーダーの人数は[メンバー管理の確認手順](docs/team-members.md#検証項目)に従って確認します。[レビュー23項目の確認表](docs/handoff.md#追加レビュー23項目の対応)も参照してください。再送試験は実際の保存を通した後に最初の応答を破棄します。保存済みで詳細だけ取得できないケースは、更新成功後の応答を204に置き換えて確認します。
 

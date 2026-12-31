@@ -2848,3 +2848,420 @@ scenario("社員登録の追加検証⑤ 即時の重複応答でも連続送信
   await dialog.getByRole("alert").waitFor();
   assert.equal(new Set(keys).size, 2);
 });
+
+const csvApi = employeeApi + "/import";
+const csvColumns = "社員ID,氏名,メールアドレス\r\n";
+
+async function selectCsv(dialog, data) {
+  const picker = dialog.locator('input[type="file"]');
+  await picker.setInputFiles({
+    name: "社員.csv", mimeType: "text/csv",
+    buffer: Buffer.isBuffer(data) ? data : Buffer.from("\ufeff" + csvColumns + data),
+  });
+  await dialog.getByRole("heading", { name: "取込内容の確認" }).waitFor();
+}
+
+scenario("社員CSVの行エラーを訂正して登録し、結果から選択と一覧に戻る", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.getByRole("searchbox").fill("leader");
+  const sent = [];
+  page.on("request", request => { if (request.url() === csvApi) sent.push(request.method()); });
+  await button(page, "CSVで登録").click();
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("link", { name: "テンプレートをダウンロード" }).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "社員登録テンプレート.csv");
+  const { readFile } = await import("node:fs/promises");
+  assert.equal(await readFile(await file.path(), "utf8"), "\ufeff" + csvColumns);
+  await selectCsv(dialog, "leader,既存,old@example.test\nガ,社員,bad\nカ\u3099,同名,ok@example.test\n\n");
+  await dialog.getByText(/2行目.*登録済み/).waitFor();
+  await dialog.getByText(/3行目.*メールアドレス.*重複/).waitFor();
+  await dialog.getByText(/4行目.*重複/).waitFor();
+  await dialog.getByText(/5行目.*3列/).waitFor();
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  const chooser = page.waitForEvent("filechooser");
+  await button(dialog, "CSVを選び直す").click();
+  await (await chooser).setFiles({ name: "修正.csv", mimeType: "text/csv",
+    buffer: Buffer.from(csvColumns + '000csv01,"鈴木, 一",first@example.test\r\n000csv02,佐藤,second@example.test\r\n') });
+  await dialog.getByText("鈴木, 一", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  assert.deepEqual(sent, []);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button(dialog, "登録する").click();
+  await dialog.getByText("2人を登録しました。").waitFor();
+  assert.equal((await registeredEmployee(api, "000csv01")).name, "鈴木, 一");
+  await registeredEmployee(api, "000csv02");
+  await button(dialog, "閉じる").click();
+  await button(dialog, "CSVファイルを選択").waitFor();
+  assert.equal(await dialog.locator("input").inputValue(), "");
+  await page.keyboard.press("Escape");
+  await employeeAction(page, "000csv02").waitFor();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.equal(await page.getByText("first@example.test").count(), 0);
+  assert.deepEqual(sent, ["POST"]);
+});
+
+scenario("社員CSVの確認後に別の登録が確定しても新規分を残さず行番号を示す", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  await selectCsv(dialog, "csv-ok,対象,ok@example.test\ncsv-race,競合,other@example.test");
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  const manual = await api.post(employeeApi, {
+    data: { expectedViewerEmployeeId: viewerEmployeeId, employeeCode: "csv-race", name: "先行", email: "other@example.test" },
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+  assert.equal(manual.status(), 204);
+  await button(dialog, "登録する").click();
+  await dialog.getByText(/3行目.*登録済み/).waitFor();
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  await button(dialog, "キャンセル").click();
+  await employeeAction(page, "csv-race").waitFor();
+  const { employees } = await (await api.get(employeeApi)).json();
+  assert.equal(employees.some(row => row.employeeCode === "csv-ok"), false);
+  assert.equal(employees.find(row => row.employeeCode === "csv-race").name, "先行");
+});
+
+scenario("社員CSVの応答喪失後に明示再送し、再取得失敗後も結果を戻す", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  await selectCsv(dialog, "csv-retry,再送,again@example.test");
+  const check = await dropFirstResponse(page, csvApi, 204);
+  await button(dialog, "登録する").click();
+  await dialog.getByText(/登録結果を確認できません/).waitFor();
+  await registeredEmployee(api, "csv-retry");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(dialog, "同じ内容で再送").waitFor();
+  await page.route(grantApi, route => route.abort(), { times: 1 });
+  await button(dialog, "同じ内容で再送").click();
+  await page.getByText("前回の社員登録は完了しています。").waitFor();
+  await button(page, "再試行").click();
+  await dialog.getByText(/1人は前回の操作で登録済み/).waitFor();
+  await registeredEmployee(api, "csv-retry");
+  check();
+});
+
+scenario("社員CSVの即時失敗時は自動再送せず別タブで社員が変わればファイルを破棄する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await page.setViewportSize({ width: 640, height: 400 });
+  await button(page, "CSVで登録").click();
+  await selectCsv(dialog, "csv-expire,交代,expired@example.test");
+  let calls = 0;
+  await page.route(csvApi, route => {
+    calls++;
+    return route.fulfill({ status: 503 });
+  });
+  await button(dialog, "登録する").dblclick({ delay: 80 });
+  await dialog.getByRole("alert").waitFor();
+  await page.keyboard.press("Enter");
+  assert.equal(calls, 1);
+  const other = await page.context().newPage();
+  await signIn(other, "one");
+  await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+  assert.equal(await page.locator('input[type="file"]').count(), 0);
+  await signIn(other, "leader");
+  await button(page, "CSVで登録").click();
+  await button(dialog, "CSVファイルを選択").waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /csv-expire|expired@|結果を確認できません/);
+  assert.equal(calls, 1);
+});
+
+scenario("社員CSVのShift_JISをブラウザとAPIで同じ値に復元する", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  await selectCsv(dialog, Buffer.from("8ed088f549442c8e8196bc2c8381815b838b83418368838c83580d0a3031302c8e5293632c6140622e6a70", "hex"));
+  await dialog.getByText("山田", { exact: true }).waitFor();
+  await button(dialog, "登録する").click();
+  await dialog.getByText("1人を登録しました。").waitFor();
+  assert.equal((await registeredEmployee(api, "010")).name, "山田");
+});
+
+scenario("社員CSVの上限1MiBと千人をNginx経由で一括登録し超過分を拒否する", async ({ api }) => {
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  const post = data => api.post(csvApi, { data: Buffer.from(data), headers: {
+    "Content-Type": "text/csv", "Idempotency-Key": crypto.randomUUID(), "X-Expected-Viewer-Employee-Id": viewerEmployeeId,
+  } });
+  const full = csvColumns + Array.from({ length: 1000 }, (_, i) => "csv-bulk-" + i + ",一括,a" + i + "@example.test").join("\n");
+  const limit = full + " ".repeat(1024 * 1024 - Buffer.byteLength(full));
+  assert.equal((await post(full + "\nextra,余分,extra@example.test")).status(), 400);
+  assert.equal((await post(limit + "\n")).status(), 413);
+  assert.equal((await post(limit)).status(), 204);
+  const { employees } = await (await api.get(employeeApi)).json();
+  assert.equal(employees.filter(row => row.employeeCode.startsWith("csv-bulk-")).length, 1000);
+});
+
+scenario("社員CSVの結果不明で両方の操作を表示し、一覧に戻ると社員IDの照合件数だけを案内する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const posts = [];
+  await page.route(csvApi, async route => {
+    posts.push(route.request().headers()["idempotency-key"]);
+    if (posts.length === 1) assert.equal((await route.fetch()).status(), 204);
+    await route.abort();
+  });
+  for (const [i, width, height] of [[1, 640, 360], [2, 320, 480]]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("searchbox").fill("leader");
+    await button(page, "CSVで登録").click();
+    await selectCsv(dialog, ["a", "b", "c"].map(code => "check-" + i + code + ",確認,check@example.test").join("\n"));
+    await button(dialog, "登録する").press("Enter");
+    const alert = dialog.getByRole("alert");
+    await alert.waitFor();
+    assert.ok(await alert.evaluate(node => document.activeElement === node));
+    for (const element of [alert, button(dialog, "同じ内容で再送"), button(dialog, "一覧に戻る")]) {
+      assert.ok(await element.evaluate(node => {
+        const modal = node.closest("dialog").getBoundingClientRect(), rect = node.getBoundingClientRect();
+        return rect.top >= modal.top && rect.bottom <= modal.bottom;
+      }));
+    }
+    await page.keyboard.press("Enter");
+    if (i === 1) await button(dialog, "一覧に戻る").click();
+    else await page.keyboard.press("Escape");
+    await page.locator("main").getByText(/登録結果を確認できません。現在の一覧/).waitFor();
+    assert.match(await page.locator("main").getByRole("alert").innerText(), i === 1 ? /3件中3件/ : /3件中0件/);
+    assert.equal(await page.getByRole("searchbox").inputValue(), "");
+    assert.equal(posts.length, i);
+  }
+  assert.equal(new Set(posts).size, 2);
+});
+
+scenario("社員CSVの保存を保留中は再送と取り消しを止め、サーバーの入力エラーも対象行に戻す", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  const source = "csv-01a,確認,a@example.test\ncsv-01b,確認,b@example.test";
+  await selectCsv(dialog, source);
+  await cancelBack(page);
+  const release = Promise.withResolvers(), posted = Promise.withResolvers();
+  const keys = [];
+  await page.route(csvApi, async route => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    posted.resolve();
+    await release.promise;
+    if (keys.length > 1) return route.fulfill({ status: 401 });
+    await route.fulfill({ status: 400, json: { code: "invalid_csv", issues: [{ line: 3, code: "email" }] } });
+  });
+  try {
+    await button(dialog, "登録する").dblclick();
+    await posted.promise;
+    await page.keyboard.press("Escape");
+    await cancelBack(page);
+    const read = page.waitForResponse(employeeApi);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await read;
+    await button(dialog, "登録中…").waitFor();
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+    assert.ok(await dialog.locator('input[type="file"]').isDisabled());
+    assert.equal(keys.length, 1);
+  } finally {
+    release.resolve();
+  }
+  await dialog.getByRole("alert").waitFor();
+  assert.match(await dialog.getByRole("alert").innerText(), /3行目.*メールアドレス/);
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  await selectCsv(dialog, source.replace("b@example", "changed@example"));
+  await button(dialog, "登録する").click();
+  await page.waitForURL(base + "/login");
+  assert.equal(keys.length, 2);
+  assert.equal(new Set(keys).size, 2);
+});
+
+// 一度復帰しても、開いている同じCSVの保存結果を次の取得失敗で失わない。
+async function failCsvRefresh(page) {
+  await page.route(grantApi, route => route.fulfill({ status: 503 }), { times: 1 });
+  const failed = page.waitForResponse(r => r.url() === grantApi && r.status() === 503);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await failed;
+  await button(page, "再試行").waitFor();
+  return page.locator("main").getByRole("alert").innerText();
+}
+
+scenario("社員CSVの登録成功と一覧の再失敗を区別して閉じた後は案内を残さない", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  await selectCsv(dialog, "csv-persist,保存確認,user@example.test");
+  let posts = 0;
+  page.on("request", req => { if (req.url() === csvApi) posts++; });
+  await page.route(grantApi, route => route.abort(), { times: 1 });
+  await button(dialog, "登録する").click();
+  const saved = "社員の登録は完了しています。";
+  await page.getByText(saved).waitFor();
+  await button(page, "再試行").click();
+  await dialog.getByText("1人を登録しました。").waitFor();
+  const failure = await failCsvRefresh(page);
+  assert.ok(failure.includes(saved));
+  assert.doesNotMatch(failure, /csv-persist|保存確認|user@/);
+  await button(page, "再試行").click();
+  await button(dialog, "閉じる").click();
+  await button(dialog, "CSVファイルを選択").waitFor();
+  assert.ok(!(await failCsvRefresh(page)).includes(saved));
+  await button(page, "再試行").click();
+  await button(dialog, "キャンセル").click();
+  await registeredEmployee(api, "csv-persist");
+  assert.equal(posts, 1);
+});
+
+scenario("社員CSVの競合後も新しい重複を全行に表示して再取得失敗中の案内を保持する", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  const codes = ["csv-first", "csv-next"];
+  await selectCsv(dialog, codes.map(code => code + ",同名,csv@example.test").join("\n"));
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  async function add(employeeCode) {
+    const response = await api.post(employeeApi, { headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { expectedViewerEmployeeId: viewerEmployeeId, employeeCode, name: "別の登録", email: "other@example.test" } });
+    assert.equal(response.status(), 204);
+  }
+  await add(codes[0]);
+  await button(dialog, "登録する").click();
+  await dialog.getByText(/2行目.*登録済み/).waitFor();
+  assert.equal(await dialog.getByRole("listitem").count(), 1);
+  await add(codes[1]);
+  const failure = await failCsvRefresh(page);
+  await button(page, "再試行").click();
+  await dialog.getByText(/2行目.*登録済み/).waitFor();
+  assert.equal(await dialog.getByRole("listitem").count(), 2);
+  assert.match(await dialog.getByRole("alert").innerText(), /3行目.*登録済み/);
+  assert.match(failure, /すでに登録されています/);
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  await selectCsv(dialog, "csv-corrected,修正後,ok@example.test");
+  assert.ok(await button(dialog, "登録する").isEnabled());
+  assert.doesNotMatch(await failCsvRefresh(page), /すでに登録されています/);
+  await button(page, "再試行").click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await button(page, "CSVで登録").evaluate(node => node === document.activeElement));
+});
+
+async function checkCsvAlert(dialog, labels) {
+  const alert = dialog.getByRole("alert");
+  await alert.waitFor();
+  for (const element of [alert, ...labels.map(label => button(dialog, label))]) {
+    assert.ok(await element.evaluate(node => {
+      const modal = node.closest("dialog").getBoundingClientRect(), rect = node.getBoundingClientRect();
+      return rect.top >= modal.top && rect.bottom <= modal.bottom && rect.left >= modal.left && rect.right <= modal.right;
+    }), await element.innerText());
+  }
+  assert.ok(await alert.evaluate(node => node === document.activeElement));
+}
+
+scenario("社員CSVの選択エラーでも再選択とキャンセルを同時に表示する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  let posts = 0;
+  await page.route(csvApi, route => {
+    posts++;
+    return route.fulfill({ status: posts % 2 ? 413 : 400, json: { code: "invalid_csv", issues: [{ line: 99, code: "name" }] } });
+  });
+  for (const [width, height] of [[640, 320], [320, 480]]) {
+    await page.setViewportSize({ width, height });
+    await button(page, "CSVで登録").click();
+    for (const source of ["local", "413", "400"]) {
+      const before = posts;
+      if (source === "local") {
+        await dialog.locator("input[type=file]").setInputFiles({
+          name: "容量超過.csv", mimeType: "text/csv", buffer: Buffer.alloc(1024 * 1024 + 1, 65),
+        });
+      } else {
+        await selectCsv(dialog, "csv-small,確認,a@example.test");
+        await button(dialog, "登録する").press("Enter");
+      }
+      for (const retry of [false, true]) {
+        if (retry) {
+          await failCsvRefresh(page);
+          await button(page, "再試行").click();
+        }
+        await checkCsvAlert(dialog, ["CSVファイルを選択", "キャンセル"]);
+        assert.match(await dialog.getByRole("alert").innerText(), source === "400" ? /選び直し/ : /1 MiB/);
+        await page.keyboard.press("Enter");
+        assert.equal(posts, before + (source === "local" ? 0 : 1));
+      }
+      if (source === "local") {
+        await button(dialog, "キャンセル").click();
+        await dialog.waitFor({ state: "hidden" });
+        assert.ok(await button(page, "CSVで登録").evaluate(node => node === document.activeElement));
+        await button(page, "CSVで登録").click();
+      }
+    }
+    const chooser = page.waitForEvent("filechooser");
+    await button(dialog, "CSVファイルを選択").click();
+    await (await chooser).setFiles({ name: "訂正.csv", mimeType: "text/csv", buffer: Buffer.from(csvColumns + "csv-ok2,確認,b@example.test") });
+    await button(dialog, "登録する").waitFor();
+    assert.ok(await button(dialog, "登録する").isEnabled());
+    assert.equal(await dialog.getByRole("alert").count(), 0);
+    await button(dialog, "キャンセル").click();
+    await button(page, "CSVで登録").waitFor();
+  }
+  assert.equal(posts, 4);
+});
+
+scenario("社員CSVの破損箇所と不正な社員IDの末尾を識別して送信を止める", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  let posts = 0;
+  page.on("request", req => { if (req.url() === csvApi) posts++; });
+  const damaged = Buffer.concat([Buffer.from(csvColumns + 'csv-bad,"田中\r\n花子",a@b.'), Buffer.from([0xff])]);
+  await selectCsv(dialog, damaged);
+  const alert = dialog.getByRole("alert");
+  assert.match(await alert.innerText(), /3行目.*UTF-8/);
+  assert.doesNotMatch(await alert.innerText(), /引用符/);
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  const reply = await api.post(csvApi, { data: damaged, headers: {
+    "Content-Type": "text/csv", "Idempotency-Key": crypto.randomUUID(), "X-Expected-Viewer-Employee-Id": viewerEmployeeId,
+  } });
+  assert.equal(reply.status(), 400);
+  assert.deepEqual(await reply.json(), { code: "invalid_csv", issues: [{ line: 3, code: "encoding" }] });
+  const longCode = "A".repeat(127) + "𠮷".repeat(100) + "B".repeat(126) + "\t";
+  await selectCsv(dialog, "leader\t,入力,a@b.jp\nleader\ufeff,入力,b@b.jp\nleader,既存,c@b.jp\n" + longCode + ",長いID,d@b.jp");
+  await dialog.getByText("leader〔U+0009〕", { exact: true }).waitFor();
+  await dialog.getByText("leader〔U+FEFF〕", { exact: true }).waitFor();
+  await dialog.getByText("A".repeat(127) + "…" + "B".repeat(126) + "〔U+0009〕", { exact: true }).waitFor();
+  assert.doesNotMatch(await alert.innerText(), /[23]行目.*登録済み/);
+  assert.match(await alert.innerText(), /4行目.*登録済み/);
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  assert.equal(posts, 0);
+});
+
+scenario("社員CSVの入力不備と操作欄は低い画面でも再試行前後に一緒に見える", async ({ page, dialog }) => {
+  await openEmployees(page);
+  let posts = 0;
+  await page.route(csvApi, route => {
+    posts++;
+    return route.fulfill({ status: 400, json: { code: "invalid_csv", issues: [{ line: 3, code: "email" }] } });
+  });
+  for (const [width, height] of [[640, 320], [320, 480]]) {
+    await page.setViewportSize({ width, height });
+    await button(page, "CSVで登録").click();
+    await selectCsv(dialog, "csv-view1,確認,a@example.test\ncsv-view2,確認,b@example.test");
+    await button(dialog, "登録する").press("Enter");
+    const alert = dialog.getByRole("alert");
+    for (const again of [false, true]) {
+      if (again) {
+        await failCsvRefresh(page);
+        await button(page, "再試行").click();
+      }
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /3行目.*メールアドレス/);
+      await checkCsvAlert(dialog, ["CSVを選び直す", "キャンセル", "登録する"]);
+      await page.keyboard.press("Enter");
+      assert.ok(await button(dialog, "登録する").isDisabled());
+    }
+    await button(dialog, "キャンセル").click();
+  }
+  assert.equal(posts, 2);
+});
+
+scenario("社員CSVの複合エラーと破損行に具体的な理由を表示し送信しない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await button(page, "CSVで登録").click();
+  let posts = 0;
+  page.on("request", req => { if (req.url() === csvApi) posts++; });
+  const duplicate = "カ\u3099,名前,a@example.test\nガ,別名,b@example.test\n";
+  await selectCsv(dialog, duplicate + 'A　B,名前,c@example.test\n"不正');
+  const alert = dialog.getByRole("alert");
+  for (const pattern of [/2行目.*重複/, /3行目.*重複/, /4行目.*半角スペース1個/, /5行目.*引用符/]) {
+    assert.match(await alert.innerText(), pattern);
+  }
+  await selectCsv(dialog, Buffer.concat([Buffer.from(csvColumns + duplicate), Buffer.from([0xff])]));
+  assert.match(await alert.innerText(), /4行目.*UTF-8/);
+  assert.ok(await button(dialog, "登録する").isDisabled());
+  assert.equal(posts, 0);
+});

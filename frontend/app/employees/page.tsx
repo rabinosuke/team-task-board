@@ -19,7 +19,7 @@ export default function EmployeesPage() {
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const flightRef = useRef<AbortController | null>(null);
   const position = useRef<ReturnType<typeof capturePosition> | null>(null);
-  const [save, setSave] = useState<{ viewer: string; stage: DirectoryStage } | null>(null);
+  const [save, setSave] = useState<{ viewer: string; stage: DirectoryStage; csvOpen: boolean } | null>(null);
   const [checkingLogin, setCheckingLogin] = useState(false);
   const busy = isSaving(save?.stage);
   useLeaveWarning(busy);
@@ -69,9 +69,9 @@ export default function EmployeesPage() {
       // 一覧が先着しても同じ社員の保存応答を待つ。社員が変われば操作を引き継がない。
       viewer = result.viewerEmployeeId;
       setCheckingLogin(false);
-      // 一覧に同じIDがあっても、今回の登録が成功したかは確定しない。
+      // CSVは取得成功後も確認・結果画面が続く。次の取得に失敗しても閉じるまで確定結果を残す。
       setSave(previous => previous?.viewer === result.viewerEmployeeId &&
-        (isSaving(previous.stage) || previous.stage === "uncertain") ? previous : null);
+        (previous.csvOpen || isSaving(previous.stage) || previous.stage === "uncertain") ? previous : null);
       setData(result);
       setStatus("ready");
     }
@@ -134,7 +134,7 @@ export default function EmployeesPage() {
         )}
         {data && <div key={data.viewerEmployeeId} ref={list} hidden={!ready} inert={!ready}>
           <EmployeeDirectory data={data} ready={ready} busy={busy} openerRef={openerRef} flightRef={flightRef}
-            report={stage => setSave(stage ? { viewer: data.viewerEmployeeId, stage } : null)}
+            report={(stage, csvOpen = false) => setSave(stage ? { viewer: data.viewerEmployeeId, stage, csvOpen } : null)}
             refresh={denied => refresh.current(denied)} />
         </div>}
       </div>
