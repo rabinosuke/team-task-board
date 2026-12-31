@@ -110,6 +110,8 @@ flowchart TD
 
 ## 会社・社員管理
 
+[社員の招待管理](employee-invitations.md)では、一覧を再取得するときに管理者と対象を再確認する。操作中に社員が交代したら前の確認と結果を破棄する。社員の初回設定は実装済み。運営者の会社管理と、利用開始後の再設定は今後の画面を含む。
+
 ```mermaid
 flowchart TD
     Operator["運営者専用ログイン"] --> Company["会社管理<br/>会社登録・最初の管理者を招待"]
@@ -153,10 +155,26 @@ flowchart TD
     GrantReload -->|結果不明から復帰、社員IDの有無だけを案内| Employees
     Register -->|登録完了・再送受付済み、条件を解除| GrantReload
     Register -->|操作IDの別内容での再利用、一覧に戻る| GrantReload
-    Register -->|401| Login
-    Register -->|403| GrantReset
+    Register -->|401・再確認との重なりなし| Login
+    Register -->|403・再確認との重なりなし| GrantReset
+    Register -->|本人再確認と重なった401・403、入力破棄| GrantReload
     Employees -->|CSVで登録| CSV["CSV取込"]
     Employees --> Invite["招待管理"]
+    Invite -->|社員管理に戻る| Employees
+    Invite -->|未招待・期限切れ| ConfirmInvite["見出しから氏名・社員ID・宛先を確認"]
+    ConfirmInvite -->|キャンセル・Esc、直前の結果不明を保持| Invite
+    ConfirmInvite -->|確認対象が変化、社員IDと閉じた理由を前回の送信結果と分けて表示| Invite
+    ConfirmInvite -->|送信・再発行| SendInvite["招待状況と登録先を再確認"]
+    SendInvite -->|応答待ちに本人と一覧を再確認| AwaitInvite["同じ管理者なら対象を固定して送信応答を待つ"]
+    AwaitInvite -->|先に確認した利用開始などを反映| RefreshInvite
+    SendInvite -->|成功・競合・結果不明| RefreshInvite["招待一覧を再取得"]
+    SendInvite -->|本人再確認と重なった401・403、前の操作を破棄| RefreshInvite
+    SendInvite -->|401・再確認との重なりなし| Login
+    SendInvite -->|403・再確認との重なりなし| NoInvite
+    RefreshInvite -->|失敗時は一覧のみ再試行| RefreshInvite
+    RefreshInvite -->|宛先・発行回・状態を照合、古い成功を破棄| Invite
+    RefreshInvite -->|401| Login
+    RefreshInvite -->|403| NoInvite["招待管理の操作を破棄・権限不足を表示"]
     CSV -->|ファイルを読み取り・社員と権限を再取得| CSVReview["取込内容の確認"]
     CSV -->|容量超過・読み込み失敗、送信せず再選択を案内| CSV
     CSV -->|キャンセル・Esc| Employees
@@ -170,8 +188,9 @@ flowchart TD
     RetryCSV -->|同じ内容で再送| Import
     RetryCSV -->|一覧に戻る・Esc| GrantReload
     Import -->|操作IDの再利用・一覧に戻る| GrantReload
-    Import -->|401| Login
-    Import -->|403| GrantReset
+    Import -->|401・再確認との重なりなし| Login
+    Import -->|403・再確認との重なりなし| GrantReset
+    Import -->|本人再確認と重なった401・403、ファイル破棄| GrantReload
     Import -->|登録完了・再送受付済み、一覧を更新| CSVResult["登録結果"]
     CSVReview -->|一覧取得失敗| ReviewFailed["不備の案内を保持して内容を隠す"]
     ReviewFailed -->|取得だけ再試行・同じ本人で照合| CSVReview
@@ -180,10 +199,15 @@ flowchart TD
     CSVResult -->|閉じる・Esc| CSV
 
     Company -.-> InviteMail["招待メール"]
-    Invite -.-> InviteMail
+    SendInvite -.->|自社の登録先のみ| InviteMail
     Login -->|パスワードを忘れた方| Reset["再設定の申込み"]
     Reset -.-> ResetMail["再設定メール"]
     InviteMail -->|メールのリンク| Password["パスワード設定"]
     ResetMail -->|メールのリンク| Password
-    Password -->|設定完了| Login
+    Password -->|入力不備・400、編集後に送信可能| Password
+    Password -->|期限切れ・使用済みなど410| Unavailable["入力を消して利用不可の案内"]
+    Password -->|通信断・503| UncertainPassword["設定結果不明、送信を停止"]
+    UncertainPassword -->|入力を見直す・送信なし| Password
+    UncertainPassword -->|ログインで確認| Login
+    Password -->|204、完了を一度だけ表示| Login
 ```

@@ -47,6 +47,8 @@
 
 通信断・タイムアウト・不明な競合では結果を断定しない。案内にフォーカスを移し「同じ内容で再送」と「一覧に戻る」を並べる。前者だけが前回送ったファイルと操作IDで再送する。後者・Escは絞り込みを解除し、再取得で見つかった社員IDの件数を表示する。未反映・他の操作による登録の可能性も伝える。再取得に失敗した場合も結果不明のまま待つ。本人交代や権限喪失時には確認内容・ファイル・保存結果を破棄する。
 
+登録と本人再確認が重なった場合は[共通の判定順](employee-management.md#保存と再取得が重なる場合)に従う。前の登録の401・403ではファイルと操作を破棄し、再確認中のGETは継続する。
+
 ## 共通基盤API
 
 [POST /api/employees/import](../platform-api/app/api/employees/import/route.ts) に選択時のバイト列をそのまま送る。本文は `text/csv`、ヘッダーは `X-Expected-Viewer-Employee-Id`（表示時の本人の内部UUID）と `Idempotency-Key`（操作UUID）。保存先はセッションの会社に限定する。ブラウザからの送信元・資格・操作IDの確認と保存結果の変換は[手入力と共通](../platform-api/app/api/employees/registration-request.ts)。NginxとAPIの両方でファイルサイズを制限し、APIでも全件を再検査する。入力値、例外、社員ID一覧をエラー本文やログに含めない。

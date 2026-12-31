@@ -55,8 +55,12 @@ async function seed() {
       await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email,password_hash,activated_at)
         VALUES ($1,$2,$3,$4,$5,now())`, [company, code, name, randomUUID() + "@example.test", hash]);
     }
-    await db.query(`INSERT INTO employees (company_id,employee_code,full_name,email)
-      VALUES ($1,'waiting','利用開始待ちの社員',$2)`, [company, randomUUID() + "@example.test"]);
+    // 既存の未開始社員を期限切れの招待にする。再発行後も本人の初回設定までは未開始。
+    const waiting = randomUUID();
+    await db.query(`INSERT INTO employees (id,company_id,employee_code,full_name,email,invited_at)
+      VALUES ($1,$2,'waiting','利用開始待ちの社員',$3,now()-interval '2 days')`, [waiting, company, waiting + "@example.test"]);
+    await db.query(`INSERT INTO employee_auth_tokens (employee_id,purpose,token_hash,created_at,expires_at)
+      VALUES ($1,'invite',$2,now()-interval '2 days',now()-interval '1 day')`, [waiting, randomUUID()]);
     await seedFormerMember(db, company, team, leader, hash);
     await db.query("COMMIT");
   } catch (error) {

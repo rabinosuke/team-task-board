@@ -42,7 +42,7 @@ Docker Desktopを起動し、`compose.yaml` があるプロジェクト直下で
 
 ### 普段の起動
 
-プロジェクト直下で次を実行します。3つのアプリ、Nginx、開発用DBがバックグラウンドで起動します。
+プロジェクト直下で次を実行します。3つのアプリ、Nginx、開発用DB、開発用受信箱のMailpitがバックグラウンドで起動します。
 
 ```bash
 docker compose up -d
@@ -52,8 +52,8 @@ docker compose up -d
 
 | ブラウザからのアクセス | 転送先 |
 | --- | --- |
-| `/login`、`/`、`/employees`、`/teams/{teamId}/board` | `frontend` |
-| `/api/auth/` 配下、`/api/employees`、`/api/employees/import` | `platform-api` |
+| `/login`、`/set-password`、`/`、`/employees`、`/employees/invitations`、`/teams/{teamId}/board` | `frontend` |
+| `/api/auth/` 配下、`/api/employees`、`/api/employees/import`、`/api/employees/invitations` | `platform-api` |
 | `/api/teams` とその配下、`/api/team-creation-grants` | `task-board-api` |
 
 チーム一覧・ボード・完了済み一覧を描画するときは、フロントのNext.jsサーバーがDocker内のボードAPIに直接問い合わせます。ボードAPIは共通基盤でセッションを確認し、DBから所属とチケットを取得します。`/internal/` は外部からアクセスできません。
@@ -68,7 +68,7 @@ docker compose up -d
 
 [0023](platform-api/drizzle/0023_register_employee.sql) まで適用し、両APIとNginxの[転送設定](docker/nginx/default.conf)を反映してからフロントを更新します。起動中の開発環境では `docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で設定を確認して反映できます。
 
-会社管理者でログインし、チーム一覧の「社員管理」から[社員一覧](http://localhost:3000/employees)を開きます。未所属の社員にも権限を付与・解除できます。変更後は本人のチーム一覧のタブに戻り、自動で再取得された「チームを作成（準備中）」の表示を確認します。保存後に一覧の取得だけが失敗したら、表示された保存結果を確認して「再試行」で一覧だけを読み直します。同じ社員がタブに戻ると、閲覧中の行と検索位置を復元します。社員が交代した場合や権限を失った場合は確認中の操作を破棄します。招待・チーム作成画面は後続の工程です。[詳細設計と確認項目](docs/employee-management.md)を参照してください。
+会社管理者でログインし、チーム一覧の「社員管理」から[社員一覧](http://localhost:3000/employees)を開きます。未所属の社員にも権限を付与・解除できます。変更後は本人のチーム一覧のタブに戻り、自動で再取得された「チームを作成（準備中）」の表示を確認します。保存後に一覧の取得だけが失敗したら、表示された保存結果を確認して「再試行」で一覧だけを読み直します。同じ社員がタブに戻ると、閲覧中の行と検索位置を復元します。社員が交代した場合や権限を失った場合は確認中の操作を破棄します。チーム作成画面は後続の工程です。[詳細設計と確認項目](docs/employee-management.md)を参照してください。
 
 ### 社員の手入力登録
 
@@ -83,6 +83,29 @@ docker compose up -d
 登録完了後に一覧の取得だけが失敗したら「再試行」で一覧を読み直します。登録結果が不明なときだけ「同じ内容で再送」を使います。すでに登録が確定していれば二重に登録されません。[詳細設計と確認項目](docs/employee-csv.md)を参照してください。
 
 手入力登録の0023まで適用済みならDBの変更は不要です。既に開発環境が動いている場合は共通基盤APIとフロントの反映後、`docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で転送先を反映します。
+
+### 招待管理と初回パスワード設定
+
+社員管理の「招待管理」から[招待一覧](http://localhost:3000/employees/invitations)を開きます。初回セットアップが済んでいる既存環境を更新する場合は、依存関係と[0024](platform-api/drizzle/0024_employee_invitations.sql)を反映し、開発環境を再起動します。DBのボリュームはそのまま使います。
+
+```bash
+docker compose stop nginx frontend platform-api task-board-api
+docker compose run --rm --no-deps -w /workspace frontend pnpm install --frozen-lockfile
+docker compose run --rm migrate
+docker compose up -d
+```
+
+1. 会社管理者で未招待の社員を検索します。「招待する」で宛先を確認し、「招待メールを送る」を押します。
+2. [開発用受信箱](http://localhost:8025)で宛先と本文の会社ID・社員IDを確認し、リンクを開きます。管理者のログイン状態を保つには別のブラウザかシークレットウィンドウを使います。
+3. 初回パスワードを2回入力します。設定後に会社ID・社員ID・パスワードでログインし、管理者の一覧を更新して「利用開始済み」を確認します。リンクは24時間以内に1回だけ使えます。期限が切れたら一覧を更新して再発行します。
+
+招待の結果が分からない場合は、一覧の「再試行」や「一覧を更新」で状況を確認します。これらの操作でメールは再送されません。初回設定の結果が分からないときは、入力したパスワードでログインを試します。「入力を見直す」は編集に戻るだけです。
+
+0024適用済みの環境で今回の修正だけを取り込む場合、追加のDB移行はありません。共通パッケージと両API、フロントを更新します。招待の204応答にある `Invitation-Sent-At` が画面に届かないときは、[送信結果が不明な場合の扱い](docs/employee-invitations.md#一覧の再取得と同時操作)になります。
+
+開発用SMTPはDocker内のMailpitです。外部に配信しません。受信箱はこのMacのループバックだけで公開し、開発・回帰テストで分けています。受信箱には利用できるリンクが入るのでテスト用の宛先だけを使います。受信データは永続化していません。
+
+[メール送信](platform-api/platform/employees/invitation-mail.ts)の設定は共通基盤APIだけに渡します。開発環境以外で使う場合は `INVITATION_ORIGIN` に利用者向けのHTTPSオリジン、`INVITATION_FROM` に送信元、`SMTP_HOST` と `SMTP_PORT` にTLS対応の接続先を設定します。認証を使うときは `SMTP_USER` と `SMTP_PASSWORD` を対で設定し、リポジトリには含めません。SMTP受付・DB確定・実際の配達の違いは[詳細設計](docs/employee-invitations.md)を参照してください。
 
 ### チーム設定とメンバー管理
 
@@ -176,7 +199,7 @@ docker compose run --rm --no-deps -T \
 
 [検証用スクリプト](docker/browser/check.sh)が[専用のCompose設定](docker/compose.browser.yaml)で一時的なプロジェクトを作り、空のテストDBに移行を適用します。3アプリの本番ビルドとNginxを使い、[Chromeでの確認](frontend/test/tickets.browser.mjs)が終わったらそのテスト用DBとビルド用ボリュームを片付けます。普段の開発DB・添付保存先は使いません。
 
-- 初回セットアップ済みのリポジトリで、Docker Compose 2.24.4以降、Bash、curl、Node.js 24、Chrome、Playwrightを使用します。localhostの3407番を空けます。
+- 初回セットアップ済みのリポジトリで、Docker Compose 2.24.4以降、Bash、curl、Node.js 24、Chrome、Playwrightを使用します。localhostの3407番と、テスト専用の受信箱に使う8407番を空けます。
 - ローカルのNode.jsからPlaywrightを読み込める場合は `bash docker/browser/check.sh` だけで実行できます。別途用意するときは下記のように検証用フォルダにインストールできます。
 - 他のビルド・結合テストが終了してから実行してください。開発用の3000番とは分かれていますが、Dockerに割り当てたメモリは共有します。
 
@@ -185,7 +208,7 @@ npm install --prefix "$HOME/.cache/team-task-board-browser" playwright@1.62.1
 NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browser/check.sh
 ```
 
-[社員登録のテスト](docs/employee-registration.md)だけを新しいテスト環境で確認する場合は `bash docker/browser/check.sh --test-name-pattern='^社員登録'` を使います。[CSV取込](docs/employee-csv.md)は `bash docker/browser/check.sh --test-name-pattern='^社員CSV'` で確認します。Playwrightの場所は上と同じです。
+[社員登録のテスト](docs/employee-registration.md)だけを新しいテスト環境で確認する場合は `bash docker/browser/check.sh --test-name-pattern='^社員登録'` を使います。[CSV取込](docs/employee-csv.md)は `bash docker/browser/check.sh --test-name-pattern='^社員CSV'` で確認します。[招待管理](docs/employee-invitations.md)は `bash docker/browser/check.sh --test-name-pattern='^招待管理'` で送信・受信・初回設定・ログイン・再発行・再取得を確認します。Playwrightの場所は上と同じです。
 
 直接起票・申請のキャンセル、×、Esc、同姓同名の担当候補、起票・添付追加の応答喪失と再送、保存後の詳細取得、再開・アーカイブ・解除、スマホ幅の申請とPC幅の承認を確認します。さらに、別画面から戻った後の遅延応答、カード移動中の操作、長文編集、競合した下書きの復元、同名ファイル、絞り込みと担当変更、取り下げの連続タップ、申請一覧のフォーカス、脱退後の再開と却下、本文サイズの境界を確認します。[設定画面の単体テスト](frontend/test/settings-model.test.mjs)は `docker compose exec -T frontend node --test test/settings-model.test.mjs` で実行します。ブラウザでは別タブのログイン交代、承認・起票権限解除後の履歴移動、未保存と保存中の離脱、入力エラーの対象表示も確認します。設定画面では9種類の個別権限の付与と解除、競合、通信切断、画面を開き直したときの状態も確認します。メンバー管理では追加・キャンセル・引き継ぎ・除外・再加入、リーダーの交代と個別権限の維持、競合、別タブでの社員交代、応答喪失とスマホ表示も検証します。自己脱退・降格後の移動先、再試行とキャンセル後のフォーカス、利用開始済みリーダーの人数は[メンバー管理の確認手順](docs/team-members.md#検証項目)に従って確認します。[レビュー23項目の確認表](docs/handoff.md#追加レビュー23項目の対応)も参照してください。再送試験は実際の保存を通した後に最初の応答を破棄します。保存済みで詳細だけ取得できないケースは、更新成功後の応答を204に置き換えて確認します。
 

@@ -64,11 +64,7 @@ export type TicketBase = Omit<BoardTicket, "hasAttachments">;
 // 一覧には操作権限や履歴を含めず、選択時に詳細APIから取得する。
 export type TicketSummary = Omit<TicketBase, "canChangeStatus">;
 
-export function isIsoDateTime(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
-}
+export { isIsoDateTime } from "@team-task-board/validation/iso-date-time";
 
 // カード、完了済み一覧、アーカイブ一覧と詳細の共通項目。
 export function isTicketSummary(value: unknown): value is TicketSummary {

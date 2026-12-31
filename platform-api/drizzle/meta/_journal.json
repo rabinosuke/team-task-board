@@ -169,6 +169,13 @@
       "when": 1798650267990,
       "tag": "0023_register_employee",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798722863682,
+      "tag": "0024_employee_invitations",
+      "breakpoints": true
     }
   ]
 }

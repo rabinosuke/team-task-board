@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/is-uuid.ts"
+    ".": "./src/is-uuid.ts",
+    "./iso-date-time": "./src/is-iso-date-time.ts"
   },
   "scripts": {
     "test": "vitest run",

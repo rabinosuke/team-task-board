@@ -6,6 +6,7 @@
   "exports": {
     "./auth": "./src/auth.ts",
     "./employees": "./src/employees.ts",
+    "./invitations": "./src/invitations.ts",
     "./server": {
       "browser": null,
       "default": "./src/server.ts"

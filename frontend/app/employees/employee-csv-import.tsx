@@ -102,8 +102,8 @@ export default function EmployeeCsvImport({ data, ready, flightRef, report, refr
     report("registering");
     const result = await postEmployeeCsv(data.viewerEmployeeId, file, controller.signal);
     if (controller.signal.aborted) return;
-    flightRef.current = null;
     if (result === "login" || result === "forbidden") return refresh(result);
+    flightRef.current = null;
     if (Array.isArray(result)) {
       const duplicate = result.some(issue => issue.code === "taken");
       report(duplicate ? "duplicate" : "invalid");

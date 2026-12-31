@@ -38,6 +38,7 @@ services:
     <<: *web
     working_dir: /app/platform-api
     environment:
+      INVITATION_ORIGIN: "http://localhost:3407"
       PGHOST: test-db
       PGDATABASE: task_board_test
       PGUSER: test_app
@@ -52,6 +53,10 @@ services:
       PGUSER: task_board_api
       PGPASSWORD: test_board_password
       TICKET_ATTACHMENT_DIR: /tmp
+
+  mailpit:
+    ports: !override
+      - "127.0.0.1:8407:8025"
 
   nginx:
     ports: !override

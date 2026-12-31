@@ -33,7 +33,7 @@ export function hasVisibleText(value: string) {
   return /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{C}\p{M}\u2800]/u.test(value);
 }
 
-function validEmail(email: string) {
+export function validEmail(email: string) {
   const [local, domain, extra] = email.split("@");
   if (email.length > 254 || !local || local.length > 64 || !domain || extra !== undefined) return false;
   if (!local.split(".").every(part => /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(part))) return false;

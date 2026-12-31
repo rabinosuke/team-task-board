@@ -8,7 +8,7 @@ export type Directory = { viewerEmployeeId: string; employees: EmployeeRow[] };
 const endpoint = "/api/team-creation-grants";
 
 // 一方の通信断で、他方の認証結果や確認できた本人IDを失わない。
-async function readPart<T>(url: string, signal: AbortSignal, parse: (value: unknown) => T) {
+export async function readPart<T>(url: string, signal: AbortSignal, parse: (value: unknown) => T) {
   try {
     const response = await fetch(url, { cache: "no-store", signal });
     if (response.status === 401) return "login" as const;
@@ -19,7 +19,7 @@ async function readPart<T>(url: string, signal: AbortSignal, parse: (value: unkn
   }
 }
 
-type AccessChange = "login" | "forbidden" | "changed";
+export type AccessChange = "login" | "forbidden" | "changed";
 
 export async function loadDirectory(
   signal: AbortSignal, previousViewer: string | undefined, onAccessChange: (reason: AccessChange) => void,

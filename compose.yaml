@@ -65,7 +65,17 @@ services:
       PGDATABASE: ${POSTGRES_DB:-}
       PGUSER: ${POSTGRES_APP_USER:-}
       PGPASSWORD: ${POSTGRES_APP_PASSWORD:-}
+      INVITATION_ORIGIN: "http://localhost:3000"
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      INVITATION_FROM: "invitation@team-task-board.test"
     volumes: *app-volumes
+
+  # 開発専用。SMTPポートをホストに公開せず、受信メールはローカルでのみ閲覧する。
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      - "127.0.0.1:8025:8025"
 
   # チーム・所属・チーム作成権限・チケット・ボードを担当するAPI。
   task-board-api:
@@ -176,6 +186,7 @@ services:
       - frontend
       - platform-api
       - task-board-api
+      - mailpit
     ports:
       - "127.0.0.1:3000:8080"
     volumes:

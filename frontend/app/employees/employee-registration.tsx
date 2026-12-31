@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { normalizeEmployeeCode, validateRegistration, type RegistrationErrors, type RegistrationFields } from "@team-task-board/contracts/employees";
+import { watchSingleLine } from "@/app/watch-single-line";
 import { useLeaveWarning } from "@/app/use-leave-warning";
 import { captureSelection, restoreSelection } from "./employee-position";
 import { postEmployee } from "./employees-api";
@@ -77,24 +78,12 @@ export default function EmployeeRegistration({ viewer, ready, flightRef, report,
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || !ready || state.stage !== "editing") return;
-    function check(event: Event) {
-      const input = event.target;
-      if (!(input instanceof HTMLInputElement) || flightRef.current) return;
+    return watchSingleLine(node, input => {
       const key = inputs.find(field => field.key === input.name)?.key;
-      if (!key) return;
-      const text = event instanceof ClipboardEvent ? event.clipboardData?.getData("text/plain")
-        : event instanceof DragEvent ? event.dataTransfer?.getData("text/plain")
-        : event instanceof InputEvent ? event.data : null;
-      if (!text || !/[\r\n\u2028\u2029]/u.test(text)) return;
-      event.preventDefault();
+      if (!key || flightRef.current) return;
       focusError.current = true;
       setRejected(previous => ({ ...previous, [key]: "改行を含めずに1行で入力し直してください。" }));
-    }
-    const events = ["paste", "drop", "beforeinput"];
-    for (const type of events) node.addEventListener(type, check);
-    return () => {
-      for (const type of events) node.removeEventListener(type, check);
-    };
+    });
   }, [ready, state.stage, flightRef]);
 
   // 低い画面でも保存結果が読める位置に移動する。再取得後も読み取り専用欄へ戻さない。
@@ -144,8 +133,8 @@ export default function EmployeeRegistration({ viewer, ready, flightRef, report,
     report("registering");
     const result = await postEmployee({ ...fields, expectedViewerEmployeeId: viewer }, operationId, controller.signal);
     if (controller.signal.aborted) return;
-    flightRef.current = null;
     if (result === "login" || result === "forbidden") return denied(result);
+    flightRef.current = null;
     report(result);
     if (result === "registered" || result === "replayed") {
       complete({ employeeCode: fields.employeeCode, name: fields.name }, result === "replayed");

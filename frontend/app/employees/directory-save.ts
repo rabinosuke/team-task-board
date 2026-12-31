@@ -2,6 +2,10 @@ import { grantMessages } from "./grant-result";
 
 export const directoryMessages = {
   ...grantMessages,
+  inviting: "招待メールを送信中です。",
+  invited: "招待メールを送信しました。",
+  inviteChanged: "社員情報または招待状況が変わったため、送信しませんでした。",
+  inviteUnknown: "送信結果を確認できません。再送する前に招待状況を確認してください。",
   registering: "社員を登録中です。",
   registered: "社員の登録は完了しています。",
   replayed: "前回の社員登録は完了しています。",
@@ -14,5 +18,5 @@ export const directoryMessages = {
 export type DirectoryStage = keyof typeof directoryMessages;
 export type AccessDenied = "forbidden" | "login";
 export function isSaving(stage?: DirectoryStage) {
-  return stage === "saving" || stage === "registering";
+  return stage === "inviting" || stage === "saving" || stage === "registering";
 }

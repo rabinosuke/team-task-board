@@ -3265,3 +3265,593 @@ scenario("社員CSVの複合エラーと破損行に具体的な理由を表示�
   assert.ok(await button(dialog, "登録する").isDisabled());
   assert.equal(posts, 0);
 });
+
+const invitationApi = employeeApi + "/invitations";
+
+async function openInvitations(page, api) {
+  const employeeCode = "inv-" + crypto.randomUUID().slice(0, 8);
+  const email = crypto.randomUUID() + "@example.test";
+  const directory = await (await api.get(employeeApi)).json();
+  const response = await api.post(employeeApi, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { expectedViewerEmployeeId: directory.viewerEmployeeId, employeeCode, name: "招待 花子", email },
+  });
+  assert.equal(response.status(), 204);
+  await openEmployees(page);
+  await page.getByRole("link", { name: "招待管理", exact: true }).click();
+  const search = page.getByRole("searchbox");
+  await search.fill(employeeCode);
+  const row = page.getByRole("listitem").filter({ hasText: email });
+  await row.getByText("未招待", { exact: true }).waitFor();
+  return { row, search, start: row.getByRole("button"), employeeCode, email };
+}
+
+async function invitationLink(api, email) {
+  const mailbox = "http://localhost:8407/api/v1/";
+  const messages = (await (await api.get(mailbox + "messages")).json()).messages;
+  const found = messages.filter(m => m.To.some(recipient => recipient.Address === email));
+  assert.equal(found.length, 1);
+  const mail = await (await api.get(mailbox + "message/" + found[0].ID)).json();
+  assert.ok(mail.Text.includes(company));
+  const url = mail.Text.match(/http:\/\/localhost:3407\/set-password#invite=[\w-]{43}/)?.[0];
+  assert.ok(url);
+  return url;
+}
+
+scenario("招待管理で絞り込み・送信・受信・初回設定・社員ログインと使用済みリンクを確認する", async ({ page, api, dialog }) => {
+  const { row, start, email, employeeCode } = await openInvitations(page, api);
+  await page.getByRole("button", { name: /^未招待1$/ }).click();
+  await start.click();
+  await dialog.getByText(email, { exact: true }).waitFor();
+  await button(dialog, "招待メールを送る").click();
+  await page.getByText("招待メールを送信しました。").waitFor();
+  assert.equal(await row.count(), 0);
+  await page.getByRole("button", { name: /^招待済み1$/ }).click();
+  await row.getByText("設定待ち").waitFor();
+  assert.equal(await start.count(), 0);
+  const link = await invitationLink(api, email);
+  const guest = await page.context().browser().newContext({ viewport: { width: 360, height: 640 } });
+  try {
+    const signup = await guest.newPage();
+    signup.setDefaultTimeout(9000);
+    const chosen = crypto.randomUUID();
+    let attempts = 0;
+    signup.on("request", req => {
+      if (req.url().endsWith("/api/auth/activate")) attempts++;
+    });
+    await signup.goto(link, { waitUntil: "networkidle" });
+    const passwordInput = signup.getByLabel("新しいパスワード");
+    const repeat = signup.getByLabel("確認用パスワード");
+    await passwordInput.fill(chosen);
+    await repeat.fill(chosen + "x");
+    await button(signup, "設定する").click();
+    await signup.getByText("パスワードが一致しません。").waitFor();
+    assert.ok(await repeat.evaluate(el => el === document.activeElement));
+    for (const type of ["paste", "drop", "beforeinput"]) {
+      await repeat.fill(chosen);
+      await repeat.evaluate((el, event) => {
+        const transfer = new DataTransfer();
+        transfer.setData("text/plain", "改\n行");
+        const opts = { bubbles: true, cancelable: true };
+        el.dispatchEvent(event === "paste" ? new ClipboardEvent(event, { ...opts, clipboardData: transfer })
+          : event === "drop" ? new DragEvent(event, { ...opts, dataTransfer: transfer })
+          : new InputEvent(event, { ...opts, data: "改\n行" }));
+      }, type);
+      assert.equal(await repeat.inputValue(), "");
+      await button(signup, "設定する").click();
+    }
+    assert.equal(attempts, 0);
+    await repeat.fill(chosen);
+    await button(signup, "設定する").click();
+    await signup.getByText("パスワードを設定しました", { exact: true }).waitFor();
+    assert.equal(attempts, 1);
+    assert.equal((await signup.request.get(base + "/api/auth/session")).status(), 401);
+    await signup.locator('[name="companyId"]').fill(company);
+    await signup.locator('[name="employeeId"]').fill(employeeCode);
+    await signup.locator('[name="password"]').fill(chosen);
+    await button(signup, "ログイン").click();
+    await signup.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+    await signup.goto(link, { waitUntil: "networkidle" });
+    await passwordInput.fill(chosen);
+    await repeat.fill(chosen);
+    await button(signup, "設定する").click();
+    await signup.getByText(/リンクが無効/).waitFor();
+  } finally {
+    await guest.close();
+  }
+  await button(page, "一覧を更新").click();
+  await page.getByRole("button", { name: /^利用開始済み1$/ }).click();
+  await row.getByText("利用開始済み").waitFor();
+  assert.equal(await start.count(), 0);
+  await registeredEmployee(api, employeeCode);
+});
+
+scenario("招待管理の連続クリック・復帰・取り消しと別タブの社員交代を確認する", async ({ page, api, dialog }) => {
+  const { start, email } = await openInvitations(page, api);
+  let posts = 0;
+  page.on("request", req => { if (req.method() === "POST" && req.url() === invitationApi) posts++; });
+  for (const [width, height] of [[1280, 780], [320, 540], [640, 360]]) {
+    await page.setViewportSize({ width, height });
+    await start.scrollIntoViewIfNeeded();
+    const box = await start.boundingBox();
+    await start.dblclick();
+    const confirm = button(dialog, "招待メールを送る");
+    await confirm.waitFor();
+    const send = await confirm.boundingBox();
+    assert.ok(send.x + send.width <= box.x || send.y + send.height <= box.y || box.y + box.height <= send.y);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    if (width === 320) {
+      await page.route(invitationApi, route => route.fulfill({ status: 503 }), { times: 1 });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await button(page, "再試行").click();
+      await confirm.waitFor();
+    }
+    if (width === 1280) await button(dialog, "キャンセル").click();
+    else await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await start.evaluate(el => el === document.activeElement));
+  }
+  await start.click();
+  const tab = await page.context().newPage();
+  try {
+    await signIn(tab, "one");
+    await page.bringToFront();
+    await page.getByText("招待管理は会社管理者のみ利用できます。").waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await page.getByText(email).count(), 0);
+    await signIn(tab, "leader");
+    await page.bringToFront();
+    await page.getByRole("searchbox").waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(posts, 0);
+  } finally {
+    await tab.close();
+  }
+});
+
+scenario("招待管理の送信後に応答が消えても一覧取得だけを再試行する", async ({ page, api, dialog }) => {
+  const { start, row, email, search } = await openInvitations(page, api);
+  let posts = 0, failRead = true;
+  await page.route(invitationApi, async route => {
+    if (route.request().method() === "POST") {
+      posts++;
+      const response = await route.fetch();
+      assert.equal(response.status(), 204);
+      return route.abort("failed");
+    }
+    if (posts && failRead) {
+      failRead = false;
+      return route.fulfill({ status: 503 });
+    }
+    return route.continue();
+  });
+  await start.click();
+  await button(dialog, "招待メールを送る").click();
+  await page.getByRole("alert").getByText(/送信結果を確認できません/).waitFor();
+  await button(page, "再試行").click();
+  await row.getByText("設定待ち").waitFor();
+  assert.equal(await search.inputValue(), "");
+  await page.getByRole("status").getByText(/送信結果を確認できません/).waitFor();
+  assert.equal(posts, 1);
+  await invitationLink(api, email);
+});
+
+scenario("招待管理で送信中の再取得・Esc・多重送信を抑止し、確定後の一覧取得失敗と区別する", async ({ page, api, dialog }) => {
+  const { start, row } = await openInvitations(page, api);
+  let posts = 0, done = false;
+  const { promise, resolve } = Promise.withResolvers();
+  await page.route(invitationApi, async route => {
+    if (route.request().method() === "POST") {
+      posts++;
+      const response = await route.fetch();
+      await promise;
+      done = true;
+      return route.fulfill({ response });
+    }
+    if (done) return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  await start.click();
+  await button(dialog, "招待メールを送る").dblclick();
+  try {
+    await button(dialog, "送信中…").waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button(dialog, "送信中…").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+    assert.ok(await button(dialog, "送信中…").isDisabled());
+    assert.equal(await page.locator("main a[href]").count(), 0);
+  } finally {
+    resolve();
+  }
+  await button(page, "再試行").waitFor();
+  await page.getByRole("alert").getByText("招待メールを送信しました。").waitFor();
+  await page.unroute(invitationApi);
+  await button(page, "再試行").click();
+  await row.getByText("設定待ち").waitFor();
+  await page.getByRole("status").getByText("招待メールを送信しました。").waitFor();
+  assert.equal(posts, 1);
+});
+
+scenario("招待管理の期限切れは再発行でき、別タブで確定したら開いていた確認を破棄する", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await page.getByRole("link", { name: "招待管理", exact: true }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "waiting" });
+  await row.getByText("期限切れ").waitFor();
+  const data = await (await api.get(invitationApi)).json();
+  const target = data.employees.find(e => e.employeeCode === "waiting");
+  assert.ok(target.expired);
+  await row.getByRole("button", { name: /再発行/ }).click();
+  await button(dialog, "再発行して送る").waitFor();
+  const tab = await page.context().newPage();
+  try {
+    await tab.goto(base + "/employees/invitations", { waitUntil: "networkidle" });
+    const same = tab.getByRole("listitem").filter({ hasText: "waiting" });
+    await same.getByRole("button", { name: /再発行/ }).click();
+    await button(panel(tab), "再発行して送る").click();
+    await same.getByText("設定待ち").waitFor();
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await row.getByText("設定待ち").waitFor();
+    assert.equal(await dialog.count(), 0);
+    await page.getByText(/招待状況が変わったため/).waitFor();
+    assert.ok(await page.getByRole("heading", { name: "招待管理" }).evaluate(el => el === document.activeElement));
+    const after = (await (await api.get(invitationApi)).json()).employees.find(e => e.employeeId === target.employeeId);
+    assert.notEqual(after.invitedAt, target.invitedAt);
+    assert.equal(after.expired, false);
+    await invitationLink(api, target.email);
+  } finally {
+    await tab.close();
+  }
+});
+
+// 実際の画面で通信順・版・旧データを固定し、一覧の復帰と送信回数を確認する。
+function invitationFixture(name = "管理者") {
+  const viewerEmployeeId = crypto.randomUUID();
+  return { viewerEmployeeId, employees: [
+    { employeeId: viewerEmployeeId, employeeCode: "admin", name, email: "admin@example.test",
+      invitedAt: null, status: "active", expired: false },
+    { employeeId: crypto.randomUUID(), employeeCode: "001", name: "対象社員", email: "one@example.test",
+      invitedAt: null, status: "uninvited", expired: false },
+  ] };
+}
+
+async function checkLateDenial(page, mode, status, first) {
+  const before = invitationFixture(), after = invitationFixture("次の管理者");
+  const releasePost = Promise.withResolvers(), releaseRead = Promise.withResolvers();
+  let switched = false, posts = 0;
+  async function respond(route) {
+    if (route.request().method() === "POST") {
+      posts++;
+      await releasePost.promise;
+      return route.fulfill({ status });
+    }
+    const data = switched ? after : before;
+    if (switched) await releaseRead.promise;
+    return route.fulfill({ json: route.request().url() === grantApi
+      ? { viewerEmployeeId: data.viewerEmployeeId, grantedEmployeeIds: [] } : data });
+  }
+  const invite = mode === "招待";
+  const path = invite ? invitationApi : employeeApi;
+  const endpoints = invite ? [path] : [path, grantApi, csvApi];
+  for (const url of endpoints) await page.route(url, respond);
+  try {
+    await page.goto(base + (invite ? "/employees/invitations" : "/employees"), { waitUntil: "networkidle" });
+    const dialog = panel(page);
+    if (invite) await page.getByRole("button", { name: /招待する/ }).click();
+    else if (mode === "CSV") {
+      await button(page, "CSVで登録").click();
+      await selectCsv(dialog, "A2,確認,test@example.test");
+    } else await fillEmployee(page, "A2");
+    const sent = page.waitForRequest(req => endpoints.includes(req.url()) && req.method() === "POST");
+    await button(dialog, invite ? "招待メールを送る" : "登録する").click();
+    const request = await sent;
+    switched = true;
+    const read = page.waitForRequest(req => req.url() === path && req.method() === "GET");
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("team-task-board-login");
+      channel.postMessage("login");
+      channel.close();
+    });
+    await read;
+    await page.getByText("社員情報を確認中…").waitFor();
+    const next = page.getByText("次の管理者", { exact: true });
+    if (first === "POST") {
+      releasePost.resolve();
+      assert.equal((await request.response()).status(), status);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      releaseRead.resolve();
+    } else {
+      releaseRead.resolve();
+      await next.waitFor();
+      releasePost.resolve();
+    }
+    await next.waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.ok(await next.isVisible());
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await page.locator("main").getByRole("alert").count(), 0);
+    assert.equal(posts, 1);
+  } finally {
+    releaseRead.resolve();
+    releasePost.resolve();
+    for (const url of endpoints) await page.unroute(url, respond);
+  }
+}
+
+scenario("招待管理の本人確認中に前の管理者の拒否が届いても新しい一覧を表示する", async ({ page }) => {
+  for (const mode of ["招待", "手入力", "CSV"]) {
+    await checkLateDenial(page, mode, 403, "POST");
+    await checkLateDenial(page, mode, 401, "POST");
+    await checkLateDenial(page, mode, 403, "GET");
+  }
+});
+
+scenario("招待管理の送信結果不明は別の確認を開いて取り消しても消えない", async ({ page, dialog }) => {
+  const data = invitationFixture();
+  data.employees.push({ ...data.employees[1], employeeId: crypto.randomUUID(), employeeCode: "002", email: "two@example.test" });
+  let posts = 0, fail = false;
+  await page.route(invitationApi, route => {
+    if (route.request().method() === "GET") return route.fulfill(fail ? { status: 503 } : { json: data });
+    posts++;
+    return route.abort("failed");
+  });
+  await page.goto(base + "/employees/invitations", { waitUntil: "networkidle" });
+  const first = page.getByRole("button", { name: /招待する.*001/ });
+  const second = page.getByRole("button", { name: /招待する.*002/ });
+  await first.click();
+  await button(dialog, "招待メールを送る").click();
+  const message = page.getByRole("status").filter({ hasText: /送信結果を確認できません/ });
+  await message.waitFor();
+  for (const opener of [second, first]) {
+    await opener.click();
+    await dialog.waitFor();
+    if (opener === second) await page.keyboard.press("Escape");
+    else await button(dialog, "キャンセル").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.ok(await opener.evaluate(el => el === document.activeElement));
+    assert.ok(await message.isVisible());
+    assert.match(await message.innerText(), /001/);
+  }
+  fail = true;
+  await button(page, "一覧を更新").click();
+  await page.getByRole("alert").getByText(/送信結果を確認できません/).waitFor();
+  fail = false;
+  await button(page, "再試行").click();
+  await message.waitFor();
+  assert.equal(posts, 1);
+});
+
+scenario("招待管理の送信成功は同じ発行回だけに表示し、再取得失敗でも復活しない", async ({ page, dialog }) => {
+  const message = page.getByText("招待メールを送信しました。", { exact: true });
+  for (const change of ["再発行", "利用開始", "期限切れ", "宛先変更", "最初の取得前に再発行", "日時欠落"]) {
+    const data = invitationFixture(), row = data.employees[1];
+    const sent = "2026-12-01T00:00:00.000Z", later = "2026-12-05T00:00:00.000Z";
+    let posts = 0, fail = false;
+    await page.route(invitationApi, route => {
+      if (route.request().method() === "GET") return route.fulfill(fail ? { status: 503 } : { json: data });
+      posts++;
+      row.status = "invited";
+      row.invitedAt = change === "最初の取得前に再発行" ? later : sent;
+      return route.fulfill({ status: 204, headers: change === "日時欠落" ? {} : { "Invitation-Sent-At": sent } });
+    });
+    await page.goto(base + "/employees/invitations", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: /招待する/ }).click();
+    await button(dialog, "招待メールを送る").click();
+    await page.getByText("設定待ち").waitFor();
+    if (change === "日時欠落") {
+      assert.ok(await page.getByText(/送信結果を確認できません/).isVisible());
+    } else {
+      if (row.invitedAt === sent) {
+        await message.waitFor();
+        if (change === "利用開始") row.status = "active";
+        if (change === "期限切れ") row.expired = true;
+        if (change === "宛先変更") row.email = "updated@example.test";
+        if (change === "再発行") row.invitedAt = later;
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await page.getByRole("searchbox").waitFor();
+      }
+      assert.equal(await message.count(), 0, change);
+      fail = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await button(page, "再試行").waitFor();
+      assert.equal(await message.count(), 0);
+      fail = false;
+      await button(page, "再試行").click();
+      await page.getByRole("searchbox").waitFor();
+      assert.equal(await message.count(), 0);
+    }
+    assert.equal(posts, 1);
+    await page.unroute(invitationApi);
+  }
+});
+
+scenario("招待管理の長い宛先でも小画面で確認の先頭からボタンまで読める", async ({ page, dialog }) => {
+  const data = invitationFixture();
+  const row = data.employees[1];
+  row.name = "苗".repeat(100);
+  row.employeeCode = "ID".repeat(32);
+  row.email = "a".repeat(64) + "@" + "b".repeat(62) + "." + "c".repeat(62) + "." + "d".repeat(63);
+  await page.route(invitationApi, route => route.fulfill({ json: data }));
+  await page.goto(base + "/employees/invitations", { waitUntil: "networkidle" });
+  for (const [width, height] of [[320, 480], [640, 320]]) {
+    await page.setViewportSize({ width, height });
+    const start = page.getByRole("button", { name: /招待する/ });
+    await start.click();
+    await dialog.getByText(row.employeeCode, { exact: true }).waitFor();
+    assert.ok(await dialog.evaluate(el => el.scrollTop === 0 && el.scrollWidth === el.clientWidth &&
+      el.querySelector("h2").getBoundingClientRect().top >= el.getBoundingClientRect().top));
+    await page.keyboard.press("Tab");
+    assert.ok(await button(dialog, "キャンセル").evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert.ok(await button(dialog, "招待メールを送る").evaluate(el =>
+      el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.ok(await start.evaluate(el => el === document.activeElement));
+  }
+});
+
+const activateApi = base + "/api/auth/activate";
+async function enterInitialPassword(page) {
+  await page.goto(base + "/set-password#invite=" + crypto.randomUUID() + "x".repeat(7), { waitUntil: "networkidle" });
+  const value = crypto.randomUUID();
+  await page.locator('[name="password"]').fill(value);
+  await page.locator('[name="confirmation"]').fill(value);
+  return value;
+}
+
+scenario("招待管理からの初回設定で即時に応答を失っても連打やEnterで再送しない", async ({ page }) => {
+  for (const failure of ["通信断", "503"]) {
+    let posts = 0;
+    await page.route(activateApi, route => {
+      if (++posts > 1) return route.fulfill({ status: 410 });
+      return failure === "通信断" ? route.abort("failed") : route.fulfill({ status: 503 });
+    });
+    const value = await enterInitialPassword(page);
+    const submit = button(page, "設定する");
+    await submit.dblclick({ delay: 100 });
+    await page.keyboard.press("Enter");
+    assert.equal(posts, 1);
+    await page.getByText(/設定結果を確認できません/).waitFor();
+    assert.ok(await submit.isDisabled());
+    await button(page, "入力を見直す").click();
+    assert.ok(await page.locator('[name="password"]').inputValue() === value);
+    assert.equal(posts, 1);
+    await submit.click();
+    await page.getByText(/リンクが無効/).waitFor();
+    assert.equal(posts, 2);
+    await page.unroute(activateApi);
+  }
+});
+
+scenario("招待管理からの初回設定で入力不備なら修正でき、無効なリンクは入力を消す", async ({ page }) => {
+  let posts = 0;
+  await page.route(activateApi, route => route.fulfill({ status: ++posts === 1 ? 400 : 410 }));
+  const value = await enterInitialPassword(page);
+  const submit = button(page, "設定する");
+  await submit.dblclick({ delay: 100 });
+  await page.locator("form").getByRole("alert").waitFor();
+  assert.match(await page.locator("form").getByRole("alert").innerText(), /修正/);
+  assert.equal(await page.locator("input").count(), 2);
+  assert.ok(await submit.isDisabled());
+  assert.equal(posts, 1);
+  for (const name of ["password", "confirmation"]) {
+    const field = page.locator('[name="' + name + '"]');
+    assert.ok(await field.inputValue() === value);
+    await field.fill(value + "A");
+  }
+  await submit.click();
+  await page.getByText(/リンクが無効/).waitFor();
+  assert.equal(await page.locator("input").count(), 0);
+  assert.equal(posts, 2);
+});
+
+scenario("招待管理からの設定完了は成功直後のログイン画面で一度だけ表示する", async ({ page }) => {
+  const message = page.getByText("パスワードを設定しました", { exact: true });
+  await page.goto(base + "/login#password-set", { waitUntil: "networkidle" });
+  assert.ok(!await message.isVisible());
+  await page.route(activateApi, route => route.fulfill({ status: 204 }));
+  await enterInitialPassword(page);
+  await button(page, "設定する").click();
+  await message.waitFor();
+  assert.equal(page.url(), base + "/login");
+  await page.reload({ waitUntil: "networkidle" });
+  assert.ok(!await message.isVisible());
+});
+
+scenario("招待管理で送信応答より先に利用開始を確認したら取得失敗時にも古い成功を出さない", async ({ page, api, dialog }) => {
+  const { start, row, employeeCode, email } = await openInvitations(page, api);
+  const saved = Promise.withResolvers(), release = Promise.withResolvers();
+  let posts = 0, failRead = false;
+  await page.route(invitationApi, async route => {
+    if (route.request().method() === "GET") return failRead ? route.fulfill({ status: 503 }) : route.continue();
+    posts++;
+    const response = await route.fetch();
+    saved.resolve(response);
+    await release.promise;
+    return route.fulfill({ response });
+  });
+  const guest = await page.context().browser().newContext();
+  try {
+    await start.click();
+    await button(dialog, "招待メールを送る").click();
+    const response = await saved.promise;
+    assert.equal(response.status(), 204);
+    const link = new URL(await invitationLink(api, email));
+    const token = new URLSearchParams(link.hash.slice(1)).get("invite");
+    const chosen = crypto.randomUUID();
+    const activation = await guest.request.post(activateApi, { data: { token, password: chosen, confirmation: chosen } });
+    assert.equal(activation.status(), 204);
+
+    // DBは確定済み。送信元の画面に204を返す前に、同じ発行回の利用開始を一覧で確認する。
+    const read = page.waitForResponse(r => r.url() === invitationApi && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const target = (await (await read).json()).employees.find(e => e.employeeCode === employeeCode);
+    assert.equal(target.invitedAt, response.headers()["invitation-sent-at"]);
+    assert.equal(target.status, "active");
+    await row.getByText("利用開始済み").waitFor();
+    assert.ok(await button(dialog, "送信中…").isDisabled());
+    failRead = true;
+  } finally {
+    release.resolve();
+    await guest.close();
+  }
+  await button(page, "再試行").waitFor();
+  const alert = page.locator("main").getByRole("alert");
+  assert.match(await alert.innerText(), /社員一覧と権限を確認できません/);
+  assert.doesNotMatch(await alert.innerText(), /送信しました|送信中|送信結果/);
+  failRead = false;
+  await button(page, "再試行").click();
+  await row.getByText("利用開始済み").waitFor();
+  assert.equal(await page.getByText("招待メールを送信しました。").count(), 0);
+  assert.equal(posts, 1);
+});
+
+scenario("招待管理で宛先の確認が取り消されたときは前回の送信結果と対象を区別する", async ({ page, dialog }) => {
+  for (const [outcome, code] of [["不明", "001"], ["不明", "002"], ["成功", "002"], ["競合", "002"]]) {
+    const data = invitationFixture(), first = data.employees[1];
+    const second = { ...first, employeeId: crypto.randomUUID(), employeeCode: "002", email: "two@example.test" };
+    data.employees.push(second);
+    let posts = 0;
+    await page.route(invitationApi, route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: data });
+      posts++;
+      if (outcome === "不明") return route.abort("failed");
+      if (outcome === "競合") return route.fulfill({ status: 409 });
+      first.status = "invited";
+      first.invitedAt = new Date().toISOString();
+      return route.fulfill({ status: 204, headers: { "Invitation-Sent-At": first.invitedAt } });
+    });
+    await page.goto(base + "/employees/invitations", { waitUntil: "networkidle" });
+    const opener = id => page.getByRole("button", { name: new RegExp("招待する.*" + id) });
+    await opener("001").click();
+    await button(dialog, "招待メールを送る").click();
+    const status = page.locator("main").getByRole("status");
+    const expected = outcome === "不明" ? /送信結果を確認できません/ : outcome === "成功" ? /送信しました/ : /送信しませんでした/;
+    await status.filter({ hasText: expected }).waitFor();
+    await opener(code).click();
+    await button(dialog, "キャンセル").waitFor();
+    const changed = code === "001" ? first : second;
+    changed.status = "invited";
+    changed.invitedAt = new Date().toISOString();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByRole("listitem").filter({ hasText: changed.email }).getByText("設定待ち").waitFor();
+    assert.equal(await dialog.count(), 0);
+    const closed = status.filter({ hasText: "確認画面を閉じました" });
+    assert.equal(await closed.count(), 1);
+    assert.ok(await closed.getByText(code, { exact: true }).isVisible());
+    assert.doesNotMatch(await closed.innerText(), /送信しませんでした|送信しました/);
+    const previous = status.filter({ hasText: "前回の送信結果" });
+    assert.match(await previous.innerText(), expected);
+    assert.ok(await previous.getByText("001", { exact: true }).isVisible());
+    assert.equal(await status.count(), 2);
+    assert.equal(posts, 1);
+    await button(page, "一覧を更新").click();
+    await page.getByRole("searchbox").waitFor();
+    assert.equal(await closed.count(), 0);
+    assert.equal(await status.filter({ hasText: expected }).count(), outcome === "不明" ? 1 : 0);
+    assert.equal(posts, 1);
+    await page.unroute(invitationApi);
+  }
+});

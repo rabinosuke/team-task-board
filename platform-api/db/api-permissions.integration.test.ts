@@ -43,6 +43,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     expect(actual.sort()).toEqual([
 
       // 共通基盤APIの権限。
+      ["test_app", "employee_auth_tokens", "SELECT"],
       ["test_app", "employee_registration_ops", "SELECT"],
       ["test_app", "employee_registration_ops", "INSERT"],
       ["test_app", "companies", "SELECT"],
@@ -83,7 +84,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
-  test("社員登録では社員4列と管理履歴6列への追記だけを追加する", async () => {
+  test("社員登録・招待で更新できるのは必要な社員列と履歴への追記だけ", async () => {
     const result = await getDb().$client.query(`
       SELECT relname, attname, action FROM pg_class t
       JOIN pg_attribute a ON t.oid = a.attrelid
@@ -95,9 +96,27 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     expect(result.rows).toEqual([
       ...["actor_employee_id", "after_values", "company_id", "event_type", "occurred_at", "target_employee_id"]
         .map(attname => ({ relname: "admin_events", attname, action: "INSERT" })),
+      { relname: "employees", attname: "activated_at", action: "UPDATE" },
       ...["company_id", "email", "employee_code", "full_name"]
         .map(attname => ({ relname: "employees", attname, action: "INSERT" })),
+      ...["invited_at", "password_hash"].map(attname => ({ relname: "employees", attname, action: "UPDATE" })),
     ]);
+  });
+
+  test("招待トークンは共通基盤のみ参照でき、用途やハッシュを差し替えられない", async () => {
+    const result = await getDb().$client.query(`
+      SELECT role, attname, action FROM pg_attribute
+      CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES', 'SELECT']) AS action
+      CROSS JOIN unnest(ARRAY['test_app', 'task_board_api']) AS role
+      WHERE attrelid = 'public.employee_auth_tokens'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege(role, attrelid, attnum, action)
+      ORDER BY role, action, attname
+    `);
+    const insert = ["created_at", "employee_id", "expires_at", "purpose", "token_hash"];
+    const update = ["revoked_at", "used_at"];
+    const allowed = { INSERT: insert, SELECT: [...insert, ...update, "id"].sort(), UPDATE: update };
+    expect(result.rows).toEqual(Object.entries(allowed).flatMap(([action, columns]) =>
+      columns.map(attname => ({ role: "test_app", attname, action }))));
   });
 
   test("所属の新規作成・除外・再加入に必要な列だけ書き込める", async () => {
