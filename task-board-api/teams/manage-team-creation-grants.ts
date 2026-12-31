@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { CurrentEmployee } from "@team-task-board/contracts/auth";
 import type { GrantChange, TeamCreationGrants } from "@team-task-board/board-contracts/team-creation-grants";
 import { getDb } from "@team-task-board/db-client";
+import { lockCompanyAdmin } from "@team-task-board/db-client/lock-company-admin";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { adminEvents } from "../../platform-api/db/schema/admin-events";
 import { teamCreationGrants as grants } from "../db/schema/teams";
@@ -18,11 +19,7 @@ export async function changeTeamCreationGrant(viewer: CurrentEmployee, change: G
   if (!viewer.isCompanyAdmin || actorEmployeeId.toLowerCase() !== change.expectedViewerEmployeeId) return "forbidden";
   const { employeeId, action } = change;
   return getDb().transaction(async tx => {
-    // 操作者の資格を先に確保し、照合後の管理者交代と保存が行き違わないようにする。
-    const check = await tx.execute<{ allowed: boolean }>(
-      sql`select public.lock_company_admin(${companyId}, ${actorEmployeeId}) as allowed`,
-    );
-    if (check.rows[0]?.allowed !== true) return "forbidden" as const;
+    if (!await lockCompanyAdmin(tx, companyId, actorEmployeeId)) return "forbidden" as const;
     const [target] = await tx.select({ id: employees.id }).from(employees)
       .where(and(eq(employees.companyId, companyId), eq(employees.id, employeeId)));
     if (!target) return "missing" as const;

@@ -1,16 +1,21 @@
 import { and, eq, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
+import { invisibleEmployeeCharacterPattern } from "@team-task-board/contracts/employees";
 import { employees } from "../../platform-api/db/schema/accounts";
 import { teamMemberships } from "../db/schema/teams";
 
 // チーム内の表示と、会社の社員から選ぶ追加候補で同じ同名判定を使う。
 export function employeeDisplayName() {
-  const name = employees.fullName;
+  // 文字の間の不可視文字を先に除く。表示には異体字などを含む元の氏名を残す。
+  const spaces = "[[:space:]\u00a0\u2007\u202f\u3000]+";
+  const key = sql`normalize(btrim(regexp_replace(
+    regexp_replace(${employees.fullName}, ${invisibleEmployeeCharacterPattern}, '', 'g'), ${spaces}, ' ', 'g')), NFC)`;
+  const name = sql`case when ${key} = '' then '（氏名を表示できません）' else ${employees.fullName} end`;
   const shortId = sql`left(${employees.id}::text, 8)`;
   return sql<string>`case
-    when count(*) over (partition by ${name}) = 1 then ${name}
+    when count(*) over (partition by ${key}) = 1 then ${name}
     else ${name} || '［' || case
-      when count(*) over (partition by ${name}, ${shortId}) = 1 then ${shortId}
+      when count(*) over (partition by ${key}, ${shortId}) = 1 then ${shortId}
       else ${employees.id}::text end || '］' end`;
 }
 

@@ -2183,3 +2183,668 @@ scenario("社員管理の確認中に上の行が増減しても、再試行と�
     assert.ok(Math.abs(await row.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
   }
 });
+
+async function fillEmployee(page, code, name = "登録 花子", email = "hanako@example.test") {
+  const dialog = panel(page);
+  await button(page, "社員を追加").click();
+  await dialog.getByLabel("社員ID", { exact: true }).fill(code);
+  await dialog.getByLabel("氏名", { exact: true }).fill(name);
+  await dialog.getByLabel("メールアドレス", { exact: true }).fill(email);
+}
+
+async function registeredEmployee(api, code) {
+  const directory = await (await api.get(employeeApi)).json();
+  const rows = directory.employees.filter(row => row.employeeCode === code);
+  assert.equal(rows.length, 1);
+  assert.equal("email" in rows[0], false);
+  const grants = await (await api.get(grantApi)).json();
+  assert.equal(grants.grantedEmployeeIds.includes(rows[0].employeeId), false);
+  return rows[0];
+}
+
+scenario("社員登録の入力エラー・キャンセル・Escと未保存時の離脱、狭い画面でも検索条件を保持する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const open = button(page, "社員を追加");
+  let posts = 0;
+  page.on("request", r => { if (r.url() === employeeApi && r.method() === "POST") posts++; });
+  await page.getByRole("searchbox").fill("waiting");
+  for (const [width, height] of [[1280, 800], [320, 568], [740, 360]]) {
+    await page.setViewportSize({ width, height });
+    await open.click();
+    assert.equal(await dialog.getByLabel("社員ID", { exact: true }).inputValue(), "");
+    assert.equal(await dialog.getByLabel("氏名", { exact: true }).inputValue(), "");
+    assert.equal(await dialog.getByLabel("メールアドレス").inputValue(), "");
+    assert.equal(await dialog.getByRole("alert").count(), 0);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+    await dialog.getByLabel("メールアドレス").fill("incomplete");
+    await button(dialog, "登録する").click();
+    assert.equal(await dialog.getByRole("alert").count(), 3);
+    assert.ok(await dialog.getByLabel("社員ID", { exact: true }).evaluate(el => document.activeElement === el));
+    if (width === 1280) {
+      await cancelBack(page);
+      assert.equal(await dialog.getByLabel("メールアドレス").inputValue(), "incomplete");
+    }
+    if (width === 320) await page.keyboard.press("Escape");
+    else await button(dialog, "キャンセル").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await open.evaluate(el => el === document.activeElement));
+    assert.equal(await page.getByRole("searchbox").inputValue(), "waiting");
+  }
+  assert.equal(posts, 0);
+});
+
+scenario("社員登録で重複を訂正し、フィルターを解除して新しい社員を選べる", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  await page.setViewportSize({ width: 360, height: 700 });
+  await page.getByRole("searchbox").fill("leader");
+  await page.getByRole("button", { name: /^付与済み/ }).click();
+  await fillEmployee(page, "leader");
+  await button(dialog, "登録する").click();
+  await dialog.getByText("この社員IDはすでに登録されています。").waitFor();
+  assert.ok(await dialog.getByLabel("社員ID", { exact: true }).evaluate(el => el === document.activeElement));
+  assert.equal(await dialog.getByLabel("氏名", { exact: true }).inputValue(), "登録 花子");
+  await dialog.getByLabel("社員ID", { exact: true }).fill(" 00004 ");
+  await button(dialog, "登録する").click();
+  await page.getByText(/00004.*未招待で登録しました/).waitFor();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.equal((await registeredEmployee(api, "00004")).name, "登録 花子");
+  await employeeAction(page, "00004").click();
+  await button(dialog, "付与を確定").waitFor();
+  await button(dialog, "キャンセル").click();
+});
+
+scenario("社員登録の応答喪失後にだけ同一操作で再送し、新規の登録では操作IDを変える", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const keys = [], results = [];
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    const response = await route.fetch();
+    results.push([response.status(), response.headers()["idempotency-replayed"]]);
+    if (keys.length === 1) return route.abort();
+    await route.fulfill({ response });
+  });
+  await fillEmployee(page, "00005");
+  await button(dialog, "登録する").click();
+  await dialog.getByText(/登録結果を確認できません/).waitFor();
+  assert.equal(keys.length, 1);
+  assert.equal(await dialog.getByLabel("社員ID", { exact: true }).isEditable(), false);
+  await registeredEmployee(api, "00005");
+  await button(dialog, "同じ内容で再送").click();
+  await page.getByText(/00005.*前回の操作で登録済み/).waitFor();
+  await registeredEmployee(api, "00005");
+  await fillEmployee(page, "00006");
+  await button(dialog, "登録する").click();
+  await page.getByText(/00006.*未招待で登録しました/).waitFor();
+  assert.deepEqual(results, [[204, undefined], [204, "true"], [204, undefined]]);
+  assert.ok(keys[0] && keys[0] === keys[1] && keys[1] !== keys[2]);
+});
+
+scenario("社員登録の連続クリック、保存中の離脱、一覧先着と保存後の取得失敗で再送しない", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const release = Promise.withResolvers(), committed = Promise.withResolvers();
+  let saves = 0;
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    saves++;
+    const response = await route.fetch();
+    committed.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await fillEmployee(page, "00007");
+    await button(dialog, "登録する").dblclick();
+    assert.equal(await committed.promise, 204);
+    await page.keyboard.press("Escape");
+    assert.ok(await button(dialog, "キャンセル").isDisabled());
+    await cancelBack(page);
+    const read = page.waitForResponse(r => r.url() === employeeApi && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await read;
+    await button(dialog, "登録中…").waitFor();
+    assert.equal(await dialog.getByLabel("氏名", { exact: true }).isEditable(), false);
+    await page.route(grantApi, route => route.fulfill({ status: 503 }), { times: 1 });
+  } finally {
+    release.resolve();
+  }
+  await page.getByText("社員の登録は完了しています。").waitFor();
+  assert.equal(await dialog.count(), 0);
+  await button(page, "再試行").click();
+  await page.getByText(/00007.*未招待で登録しました/).waitFor();
+  await registeredEmployee(api, "00007");
+  assert.equal(saves, 1);
+});
+
+scenario("社員登録の再確認が一時失敗したら入力を戻し、権限喪失なら他方の取得を待たずに破棄する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  for (const first of [grantApi, employeeApi]) {
+    await fillEmployee(page, "00008");
+    await page.route(first, route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button(page, "再試行").click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByLabel("社員ID", { exact: true }).inputValue(), "00008");
+    await withPendingDirectoryRead(page, first, 403, async () => {
+      await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor({ timeout: 3000 });
+      assert.equal(await page.locator("input[name=employeeCode]").count(), 0);
+      await button(page, "再試行").click();
+      await button(page, "社員を追加").click();
+      assert.equal(await dialog.getByLabel("社員ID", { exact: true }).inputValue(), "");
+      await button(dialog, "キャンセル").click();
+    });
+  }
+});
+
+scenario("社員登録を送信した後の別タブログインで遅延した成功応答と入力を破棄する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const other = await page.context().newPage();
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    pending.resolve();
+    await release.promise;
+    await route.fulfill({ status: 204 }).catch(() => {});
+  });
+  try {
+    await fillEmployee(page, "00009");
+    await button(dialog, "登録する").click();
+    await pending.promise;
+    await signIn(other, "one");
+    await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+    assert.equal(await page.locator("input[name=employeeCode]").count(), 0);
+  } finally {
+    release.resolve();
+  }
+  await signIn(other, "leader");
+  await button(page, "社員を追加").waitFor();
+  assert.doesNotMatch(await page.locator("main").innerText(), /00009|登録しました/);
+  assert.equal(await dialog.count(), 0);
+});
+
+scenario("社員登録でセッション切れと権限不足を検出したら入力を消し、離脱警告を解除する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  for (const status of [403, 401]) {
+    await fillEmployee(page, "00010");
+    await page.route(employeeApi, route => route.fulfill({ status }), { times: 1 });
+    await button(dialog, "登録する").click();
+    if (status === 403) {
+      await page.getByText("社員管理は会社管理者のみ利用できます。").waitFor();
+      assert.equal(await page.locator("input[name=employeeCode]").count(), 0);
+      await button(page, "再試行").click();
+    } else {
+      await page.waitForURL(base + "/login");
+    }
+  }
+});
+
+scenario("社員登録の上限をNginx経由で保存し、一覧を再取得してもメールは表示しない", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const code = "0".repeat(64), name = "𠮷".repeat(100);
+  const email = "a".repeat(64) + "@" + ("b".repeat(62) + ".").repeat(2) + "c".repeat(63);
+  await fillEmployee(page, code, name, email);
+  await button(dialog, "登録する").click();
+  await page.getByText(/未招待で登録しました/).waitFor();
+  assert.equal((await registeredEmployee(api, code)).name, name);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await employeeAction(page, code).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.getByText(email).count(), 0);
+});
+
+scenario("社員登録の結果が不明なとき一覧へ戻るとGETだけを実行し、別の登録に入力を引き継がない", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  let saves = 0;
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    saves++;
+    const response = await route.fetch();
+    assert.equal(response.status(), 204);
+    await route.abort();
+  });
+  await fillEmployee(page, "00011");
+  await button(dialog, "登録する").click();
+  await button(dialog, "一覧に戻る").click();
+  await employeeAction(page, "00011").waitFor();
+  await registeredEmployee(api, "00011");
+  await button(page, "社員を追加").click();
+  assert.equal(await dialog.getByLabel("社員ID", { exact: true }).inputValue(), "");
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  assert.equal(saves, 1);
+  await button(dialog, "キャンセル").click();
+});
+
+scenario("社員登録で編集中と保存中に履歴移動を許可し、復帰後は入力を破棄して確定した社員だけを表示する", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  const release = Promise.withResolvers(), committed = Promise.withResolvers();
+  let saves = 0;
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    saves++;
+    const response = await route.fetch();
+    committed.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  for (const saving of [false, true]) {
+    try {
+      await fillEmployee(page, saving ? "00013" : "00012");
+      if (saving) {
+        await button(dialog, "登録する").click();
+        assert.equal(await committed.promise, 204);
+      }
+      const prompt = page.waitForEvent("dialog", { timeout: 5000 });
+      await page.evaluate(() => history.back());
+      const warning = await prompt;
+      assert.equal(warning.type(), "beforeunload");
+      await warning.accept();
+      await page.waitForURL(base + "/");
+    } finally {
+      if (saving) release.resolve();
+    }
+    await page.goForward();
+    await button(page, "社員を追加").waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await employeeAction(page, "00012").count(), 0);
+    await button(page, "社員を追加").click();
+    assert.equal(await dialog.getByLabel("氏名", { exact: true }).inputValue(), "");
+    await button(dialog, "キャンセル").click();
+  }
+  await employeeAction(page, "00013").waitFor();
+  await registeredEmployee(api, "00013");
+  assert.equal(saves, 1);
+});
+
+scenario("社員登録の再確認①② 空白・不可視文字を検査し、既存IDは一覧と権限確認の両方で区別する", async ({ page, api, dialog }) => {
+  const data = await (await api.get(employeeApi)).json();
+  const legacy = ["REV 17", "REV  17", "REV\u200b17", "REV〔U+200B〕17"].map(employeeCode => ({
+    employeeCode, name: "識別 花子", employeeId: crypto.randomUUID(),
+  }));
+  legacy.push({ employeeCode: "REV-name", name: "\u200b", employeeId: crypto.randomUUID() });
+  const seen = [];
+  let posts = 0;
+  await page.route(employeeApi, route => {
+    if (route.request().method() === "POST") {
+      posts++;
+      return route.fulfill({ status: 400 });
+    }
+    return route.fulfill({ json: { ...data, employees: [...data.employees, ...legacy] } });
+  });
+  await openEmployees(page);
+  await page.getByRole("searchbox").fill("識別 花子");
+  const rows = page.getByRole("listitem");
+  assert.equal(await rows.count(), 4);
+  assert.equal(new Set(await rows.allInnerTexts()).size, 4);
+  for (const label of ["REV 17", "REV〔空白〕〔空白〕17", "REV〔U+200B〕17", "REV〔U+3014〕U+200B〕17"]) {
+    const action = employeeAction(page, label);
+    assert.equal(await action.getAttribute("aria-label"), "識別 花子（" + label + "）の権限を付与");
+    await action.click();
+    await button(dialog, "付与を確定").waitFor();
+    seen.push(await dialog.innerText());
+    assert.ok((await dialog.innerText()).includes(label));
+    await button(dialog, "キャンセル").click();
+  }
+  assert.equal(new Set(seen).size, 4);
+  await page.getByRole("searchbox").fill("REV-name");
+  assert.match(await rows.innerText(), /氏名を表示できません/);
+  for (const query of ["REV  17", "REV〔空白〕〔空白〕17"]) {
+    await page.getByRole("searchbox").fill(query);
+    assert.equal(await rows.count(), 1);
+    assert.equal(await employeeAction(page, "REV〔空白〕〔空白〕17").count(), 1);
+  }
+  await fillEmployee(page, "REV  19", "\u200b");
+  await button(dialog, "登録する").click();
+  assert.equal(await dialog.locator("input[aria-invalid=true]").count(), 2);
+  await dialog.getByLabel("社員ID", { exact: true }).fill("\u2060");
+  await button(dialog, "登録する").click();
+  assert.equal(await dialog.locator("input[aria-invalid=true]").count(), 2);
+  assert.equal(posts, 0);
+});
+
+scenario("社員登録の再確認③④ 応答喪失から一覧へ戻り、取得失敗後も結果不明を保持して両方の条件を解除する", async ({ page, dialog, api }) => {
+  await openEmployees(page);
+  const code = "review-03";
+  await page.getByRole("searchbox").fill("leader");
+  await page.getByRole("button", { name: /^付与済み/ }).click();
+  let posts = 0;
+  await page.route(employeeApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    const saved = await route.fetch();
+    assert.equal(saved.status(), 204);
+    await route.abort();
+  });
+  await fillEmployee(page, code);
+  await button(dialog, "登録する").click();
+  await button(dialog, "一覧に戻る").waitFor();
+  await page.route(grantApi, r => r.fulfill({ status: 503 }), { times: 1 });
+  await button(dialog, "一覧に戻る").click();
+  await button(page, "再試行").waitFor();
+  const warning = await page.locator("main").getByRole("alert").innerText();
+  assert.match(warning, /登録結果を確認できません/);
+  assert.match(warning, /社員一覧と権限を確認できません/);
+  assert.doesNotMatch(warning, /review-03|登録 花子/);
+  await button(page, "再試行").click();
+  await button(page, "社員を追加").waitFor();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: /^すべて/ }).getAttribute("aria-pressed"), "true");
+  assert.equal(await employeeAction(page, code).count(), 1);
+  assert.match(await page.locator("main").getByRole("alert").innerText(), /review-03.*一覧にあります/);
+  assert.doesNotMatch(await page.locator("main").innerText(), /未招待で登録しました/);
+  // 一度一覧を確認しても登録の成否は不明。再度のタブ復帰で他方が失敗しても案内を保つ。
+  await page.route(employeeApi, r => r.fulfill({ status: 503 }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(page, "再試行").waitFor();
+  const repeat = await page.locator("main").getByRole("alert").innerText();
+  assert.match(repeat, /登録結果を確認できません/);
+  assert.doesNotMatch(repeat, /review-03|登録 花子/);
+  await button(page, "再試行").click();
+  await employeeAction(page, code).waitFor();
+  assert.match(await page.locator("main").getByRole("alert").innerText(), /review-03.*一覧にあります/);
+  assert.equal(posts, 1);
+  await registeredEmployee(api, code);
+});
+
+scenario("社員登録の再確認③ 応答がないままEscで閉じ、未反映を未登録と断定しない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await page.getByRole("searchbox").fill("leader");
+  let posts = 0;
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    return route.abort();
+  });
+  await fillEmployee(page, "review-missing");
+  await button(dialog, "登録する").click();
+  await button(dialog, "一覧に戻る").waitFor();
+  await page.keyboard.press("Escape");
+  await button(page, "社員を追加").waitFor();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.match(await page.locator("main").getByRole("alert").innerText(), /review-missing.*一覧にありません/);
+  assert.equal(posts, 1);
+});
+
+scenario("社員登録の再確認⑤ 他の操作による重複後は、入力を直して取り消しても一覧を再取得する", async ({ page, api, dialog }) => {
+  await openEmployees(page);
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  const search = page.getByRole("searchbox");
+  let reads = 0;
+  page.on("request", r => { if (r.url() === employeeApi && r.method() === "GET") reads++; });
+  await fillEmployee(page, "review-normal");
+  await button(dialog, "キャンセル").click();
+  assert.equal(reads, 0);
+  await page.getByRole("button", { name: /^未付与/ }).click();
+  for (const code of ["review-cancel", "review-esc"]) {
+    await search.fill(code);
+    assert.equal(await employeeAction(page, code).count(), 0);
+    await fillEmployee(page, code);
+    const other = await api.post(employeeApi, { headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { expectedViewerEmployeeId: viewerEmployeeId, employeeCode: code, name: "先に登録", email: "first@example.test" } });
+    assert.equal(other.status(), 204);
+    await button(dialog, "登録する").click();
+    await dialog.getByText("この社員IDはすでに登録されています。").waitFor();
+    if (code === "review-esc") {
+      await dialog.getByLabel("社員ID", { exact: true }).fill("訂正中");
+      await page.keyboard.press("Escape");
+    } else await button(dialog, "キャンセル").click();
+    await button(page, "社員を追加").waitFor();
+    assert.equal(await search.inputValue(), code);
+    assert.equal(await page.getByRole("button", { name: /^未付与/ }).getAttribute("aria-pressed"), "true");
+    assert.equal(reads, code === "review-cancel" ? 1 : 2);
+    assert.equal(await employeeAction(page, code).count(), 1);
+    assert.ok(await button(page, "社員を追加").evaluate(el => el === document.activeElement));
+  }
+});
+
+scenario("社員登録の再確認⑥ タブ復帰・取得失敗後の再試行で入力位置を復元し、新しい入力エラーを優先する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  await fillEmployee(page, "review-06");
+  for (const [field, retry] of [["氏名", false], ["メールアドレス", true]]) {
+    const input = dialog.getByLabel(field, { exact: true });
+    await input.focus();
+    await input.evaluate(el => el.setSelectionRange(1, 3, "backward"));
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route(grantApi, async route => {
+      started.resolve();
+      await release.promise;
+      if (retry) return route.fulfill({ status: 503 });
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await started.promise;
+      await dialog.waitFor({ state: "hidden" });
+    } finally { release.resolve(); }
+    if (retry) await button(page, "再試行").click();
+    await dialog.waitFor();
+    assert.deepEqual(await input.evaluate(el => [
+      el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection,
+    ]), [true, 1, 3, "backward"]);
+  }
+  await dialog.getByLabel("社員ID", { exact: true }).fill("leader");
+  await button(dialog, "登録する").click();
+  await dialog.getByText("この社員IDはすでに登録されています。").waitFor();
+  assert.ok(await dialog.getByLabel("社員ID", { exact: true }).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Escape");
+  await button(page, "社員を追加").waitFor();
+  assert.ok(await button(page, "社員を追加").evaluate(el => el === document.activeElement));
+});
+
+scenario("社員登録の追加検証①⑥ 旧IDをNFC検索で両方探し、権限確認と空白だけの旧氏名を区別できる", async ({ page, api, dialog }) => {
+  const data = await (await api.get(employeeApi)).json();
+  const legacy = ["ガ-99", "カ\u3099-99"].map(employeeCode => ({
+    employeeCode, employeeId: crypto.randomUUID(), name: "同姓 確認",
+  }));
+  legacy.push({ employeeCode: "old-blank", employeeId: crypto.randomUUID(), name: "　" });
+  await page.route(employeeApi, route => route.fulfill({ json: { ...data, employees: [...data.employees, ...legacy] } }));
+  await openEmployees(page);
+  const search = page.getByRole("searchbox"), rows = page.getByRole("listitem");
+  for (const query of ["ガ-99", "カ\u3099-99"]) {
+    await search.fill(query);
+    assert.equal(await rows.count(), 2);
+    assert.equal(new Set((await rows.allInnerTexts()).map(s => s.normalize("NFC"))).size, 2);
+  }
+  const confirmations = [];
+  for (const trigger of await rows.getByRole("button").all()) {
+    await trigger.click();
+    confirmations.push((await dialog.innerText()).normalize("NFC"));
+    await button(dialog, "キャンセル").click();
+  }
+  assert.equal(new Set(confirmations).size, 2);
+  await search.fill("old-blank");
+  await employeeAction(page, "old-blank").click();
+  assert.match(await dialog.innerText(), /氏名を表示できません/);
+  await button(dialog, "キャンセル").click();
+});
+
+scenario("社員登録で空白・ソフトハイフンが違う人を候補と確認で区別し、選んだ社員だけを追加する", async ({ page, api, dialog, get }) => {
+  const { viewerEmployeeId } = await (await api.get(employeeApi)).json();
+  const ids = [];
+  for (const [employeeCode, name] of [["name01", "候補検証 花子"], ["name02", "候補検証  花子"], ["name03", "候補検証 花\u00ad子"]]) {
+    const response = await api.post(employeeApi, { headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { expectedViewerEmployeeId: viewerEmployeeId, employeeCode, name, email: employeeCode + "@example.test" } });
+    assert.equal(response.status(), 204);
+    const employee = await registeredEmployee(api, employeeCode);
+    assert.equal(employee.name, name);
+    ids.push(employee.employeeId);
+  }
+  await openMemberDirectory(page);
+  await button(page, "メンバーを追加").click();
+  await page.getByRole("searchbox").fill("候補検証");
+  const rows = page.getByRole("listitem");
+  assert.equal(await rows.count(), ids.length);
+  // 内部の文字列だけが違っても、利用者には同じ氏名に見える。識別表示を直接確認する。
+  for (const id of ids) {
+    const label = "［" + id.slice(0, 8) + "］";
+    const row = rows.filter({ hasText: label });
+    assert.equal(await row.count(), 1);
+    await row.getByRole("button").click();
+    await button(page, "チームに追加").click();
+    assert.ok((await dialog.innerText()).includes(label));
+    await button(dialog, id === ids.at(-1) ? "追加を確定" : "キャンセル").click();
+  }
+  await dialog.waitFor({ state: "hidden" });
+  const { members } = await get("/members");
+  assert.deepEqual(members.map(row => row.employeeId).filter(id => ids.includes(id)), [ids.at(-1)]);
+});
+
+scenario("社員登録の追加検証③ 改行入りの貼り付け・ドロップ・文字挿入は変換前に止める", async ({ page, dialog }) => {
+  await openEmployees(page);
+  let posts = 0;
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    return route.fulfill({ status: 400 });
+  });
+  await fillEmployee(page, "original");
+  for (const field of ["社員ID", "氏名", "メールアドレス"]) {
+    const input = dialog.getByLabel(field, { exact: true }), original = await input.inputValue();
+    for (const how of ["paste", "drop", "insert"]) {
+      await input.selectText();
+      if (how === "insert") await page.keyboard.insertText("上段\n下段");
+      else assert.ok(await input.evaluate((el, how) => {
+        const data = new DataTransfer();
+        data.setData("text/plain", "上段\r\n下段");
+        const event = how === "paste" ? new ClipboardEvent(how, { bubbles: true, cancelable: true, clipboardData: data })
+          : new DragEvent(how, { bubbles: true, cancelable: true, dataTransfer: data });
+        return !el.dispatchEvent(event);
+      }, how));
+      assert.equal(await input.inputValue(), original);
+      await button(dialog, "登録する").click();
+      assert.match(await dialog.getByRole("alert").innerText(), /改行/);
+      assert.equal(posts, 0);
+      await input.fill("");
+      await input.fill(original);
+    }
+  }
+  await button(dialog, "登録する").click();
+  await dialog.getByText("登録内容を確認してください。").waitFor();
+  assert.equal(posts, 1);
+});
+
+scenario("社員登録の追加検証④ 低い画面で通信エラーを表示し、復帰後にEnterだけで再送しない", async ({ page, dialog }) => {
+  await openEmployees(page);
+  let status = 503, posts = 0;
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    return route.fulfill({ status, json: { code: "operation_reused" } });
+  });
+  for (const [width, height, result] of [[740, 360, 503], [320, 568, 503], [320, 568, 400], [740, 360, 409]]) {
+    await page.setViewportSize({ width, height });
+    status = result;
+    await fillEmployee(page, "error-04");
+    await dialog.getByLabel("メールアドレス").press("Enter");
+    const warning = dialog.getByRole("alert");
+    const visible = async () => {
+      await warning.waitFor();
+      assert.ok(await warning.evaluate(el => {
+        const dialog = el.closest("dialog"), d = dialog.getBoundingClientRect();
+        const controls = [el, ...dialog.querySelectorAll("button")];
+        return el === document.activeElement && controls.every(control => {
+          const r = control.getBoundingClientRect();
+          return r.top >= d.top && r.bottom <= d.bottom;
+        });
+      }));
+    };
+    await visible();
+    const count = posts;
+    await page.route(grantApi, r => r.fulfill({ status: 503 }), { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button(page, "再試行").click();
+    await visible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await button(page, "社員を追加").waitFor();
+    assert.equal(posts, count);
+  }
+});
+
+scenario("社員登録で低い画面のダブルクリックを即時503後の再送に使わず、明示した再送だけ同じ操作で受け付ける", async ({ page, dialog, api }) => {
+  await page.setViewportSize({ width: 740, height: 360 });
+  await openEmployees(page);
+  const code = "retry-click", keys = [];
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    return keys.length <= 2 ? route.fulfill({ status: 503 }) : route.continue();
+  });
+  await fillEmployee(page, code);
+  const submit = button(dialog, "登録する");
+  await submit.scrollIntoViewIfNeeded();
+  const before = await submit.boundingBox();
+  await submit.dblclick({ delay: 85 });
+  const retry = button(dialog, "同じ内容で再送");
+  await retry.waitFor();
+  assert.equal(keys.length, 1);
+  // タッチ操作の連打も含め、元の位置に再送や一覧へ戻る操作を置かない。
+  for (const control of await dialog.getByRole("button").all()) {
+    const after = await control.boundingBox();
+    assert.ok(after.x + after.width <= before.x || after.x >= before.x + before.width ||
+      after.y + after.height <= before.y || after.y >= before.y + before.height);
+  }
+  await retry.dblclick({ delay: 85 });
+  await retry.waitFor();
+  assert.equal(keys.length, 2);
+  await retry.press("Enter");
+  await page.getByText(/retry-click.*未招待で登録しました/).waitFor();
+  assert.ok(keys[0]);
+  assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
+  await registeredEmployee(api, code);
+});
+
+scenario("社員登録で即時400の後は連打やEnterで再送せず、入力の修正後に新しい操作で送る", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const keys = [];
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    return route.fulfill({ status: 400 });
+  });
+  for (const [width, height] of [[740, 360], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    keys.length = 0;
+    await fillEmployee(page, "invalid-click");
+    const submit = button(dialog, "登録する");
+    await submit.dblclick({ delay: 85 });
+    await dialog.getByRole("alert").waitFor();
+    assert.equal(keys.length, 1);
+    assert.ok(await submit.isDisabled());
+    const input = dialog.getByLabel("氏名", { exact: true });
+    await input.press("Enter");
+    assert.equal(keys.length, 1);
+    await input.fill("訂正後");
+    await submit.click();
+    await dialog.getByRole("alert").waitFor();
+    assert.equal(keys.length, 2);
+    assert.notEqual(keys[0], keys[1]);
+    await button(dialog, "キャンセル").click();
+  }
+});
+
+scenario("社員登録の追加検証⑤ 即時の重複応答でも連続送信せず、社員IDの訂正で解除する", async ({ page, dialog }) => {
+  await openEmployees(page);
+  const keys = [];
+  await page.route(employeeApi, route => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    return route.fulfill({ status: 409, json: { code: "employee_code_taken" } });
+  });
+  await fillEmployee(page, "ガ-99");
+  const submit = button(dialog, "登録する");
+  await submit.dblclick({ delay: 85 });
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(keys.length, 1);
+  const code = dialog.getByLabel("社員ID", { exact: true });
+  for (const value of [" ガ-99 ", "カ\u3099-99"]) {
+    await code.fill(value);
+    assert.ok(await submit.isDisabled());
+    await code.press("Enter");
+    assert.equal(keys.length, 1);
+  }
+  await code.fill("別ID");
+  await submit.click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(new Set(keys).size, 2);
+});

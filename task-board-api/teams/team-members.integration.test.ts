@@ -21,6 +21,7 @@ import { addTicket, login } from "../test/ticket-change-test";
 import { changeTicketAssignee } from "../tickets/change-ticket-assignee";
 import { createTicket } from "../tickets/create-ticket";
 import { changeTeamMembership } from "./change-team-membership";
+import { listActiveAssignees } from "./list-assignee-options";
 import { saveTeamSettings } from "./save-team-settings";
 
 function call(teamId: string, input?: unknown, site = "same-origin", cookie = "test") {
@@ -376,3 +377,29 @@ for (const [path, handler] of [["board", boardView], ["requests", requestList]] 
     }
   });
 }
+
+dbTest("空白・濁点・不可視文字の違いを越えて追加候補・所属者・担当者を区別し、旧氏名が空でも表示する", async ({ board, setupDb }) => {
+  const { companyId, employeeA, developmentTeam: { id } } = board;
+  login(employeeA);
+  const names = ["検証 ガ", "検証  カ\u3099", "検証　ガ", "検証 \u200bガ", "検証 \u00adガ",
+    "検証 \u034fガ", "検証 ガ\u{e0100}", "検証 カ\u00ad\u3099", "　"];
+  const rows = names.map((fullName, i) => ({
+    companyId, id: randomUUID(), employeeCode: "TEMP-" + i, fullName, email: i + "@example.test",
+  }));
+  await setupDb.insert(employees).values(rows);
+  for (const phase of ["candidates", "members"] as const) {
+    if (phase === "members") {
+      await setupDb.insert(teamMemberships).values(rows.map(row => ({
+        companyId, teamId: id, employeeId: row.id, role: "member" as const,
+      })));
+    }
+    const options = readMembers(await (await call(id)).json(), id)[phase];
+    const assignees = phase === "members" ? await listActiveAssignees({ employeeId: employeeA.id, companyId }, id) : null;
+    for (const row of rows) {
+      const name = options.find(o => o.employeeId === row.id)?.name;
+      if (row.fullName.trim()) expect(name).toBe(row.fullName + "［" + row.id.slice(0, 8) + "］");
+      else expect(name).toContain("氏名を表示できません");
+      if (assignees) expect(assignees.find(o => o.employeeId === row.id)?.fullName).toBe(name);
+    }
+  }
+});

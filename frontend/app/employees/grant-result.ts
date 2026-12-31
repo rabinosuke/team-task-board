@@ -6,7 +6,6 @@ export const grantMessages = {
   rejected: "変更できませんでした。現在の社員と権限を確認してください。",
   unknown: "保存結果を確認できません。最新の一覧で権限を確認してください。",
 };
-export type GrantStage = keyof typeof grantMessages;
 
 export function grantResult(status: number) {
   if (status === 204) return "saved";

@@ -14,7 +14,7 @@ export function readEmployeeDirectory(value: unknown): EmployeeDirectory {
   const employees = value.employees.map((row: unknown) => {
     if (!row || typeof row !== "object" || !("employeeId" in row) || !isUuid(row.employeeId) ||
         !("employeeCode" in row) || typeof row.employeeCode !== "string" || !row.employeeCode.trim() ||
-        !("name" in row) || typeof row.name !== "string" || !row.name.trim()) throw invalid();
+        !("name" in row) || typeof row.name !== "string") throw invalid();
     const employeeId = row.employeeId.toLowerCase();
     if (ids.has(employeeId) || codes.has(row.employeeCode)) throw invalid();
     ids.add(employeeId);
@@ -24,3 +24,9 @@ export function readEmployeeDirectory(value: unknown): EmployeeDirectory {
   if (!ids.has(viewerEmployeeId)) throw invalid();
   return { viewerEmployeeId, employees };
 }
+
+export {
+  hasInvisibleCodeCharacter, hasVisibleText, invisibleEmployeeCharacterPattern,
+  normalizeEmployeeCode, parseEmployeeRegistration, validateRegistration,
+} from "./employee-registration";
+export type { EmployeeRegistration, RegistrationErrors, RegistrationFields } from "./employee-registration";

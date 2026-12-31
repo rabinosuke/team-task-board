@@ -19,4 +19,4 @@ trap cleanup_browser_project EXIT
 "${compose[@]}" up -d --no-build nginx
 curl --retry 15 --retry-all-errors --retry-delay 1 -fsS -o /dev/null http://localhost:3407/login
 "${compose[@]}" exec -T -e BROWSER_TEST_CODE -e BROWSER_TEST_PASSWORD platform-api node < docker/browser/seed.cjs
-node --test frontend/test/tickets.browser.mjs
+node --test "$@" frontend/test/tickets.browser.mjs

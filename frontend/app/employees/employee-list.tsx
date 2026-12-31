@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { employeeCodeLabel, employeeNameLabel } from "./employee-label";
 import type { Directory, EmployeeRow } from "./employees-api";
 
 type Props = {
@@ -11,12 +12,15 @@ const filters = ["すべて", "付与済み", "未付与"] as const;
 export default function EmployeeList({ data: { viewerEmployeeId, employees }, open }: Props) {
   const [filter, setFilter] = useState<typeof filters[number]>("すべて");
   const [search, setSearch] = useState("");
-  const query = search.trim().toLowerCase();
-  const matched = employees.filter(row =>
-    row.name.toLowerCase().includes(query) || row.employeeCode.toLowerCase().includes(query));
-  const granted = matched.filter(row => row.canCreateTeam).length;
+  const query = search.trim().normalize("NFC").toLowerCase();
+  const labeled = useMemo(() => employees.map(row => ({
+    row, name: employeeNameLabel(row.name), code: employeeCodeLabel(row.employeeCode),
+  })), [employees]);
+  const matched = labeled.filter(({ row, name, code }) =>
+    [row.name, row.employeeCode, name, code].some(value => value.normalize("NFC").toLowerCase().includes(query)));
+  const granted = matched.filter(({ row }) => row.canCreateTeam).length;
   const counts = { すべて: matched.length, 付与済み: granted, 未付与: matched.length - granted };
-  const rows = matched.filter(row => filter === "すべて" || row.canCreateTeam === (filter === "付与済み"));
+  const rows = matched.filter(({ row }) => filter === "すべて" || row.canCreateTeam === (filter === "付与済み"));
 
   return (
     <section aria-label="社員一覧"
@@ -45,20 +49,20 @@ export default function EmployeeList({ data: { viewerEmployeeId, employees }, op
       </div>
       {rows.length === 0 && <p role="status" className="px-4 py-12 text-center text-sm">条件に一致する社員はいません。</p>}
       <ul className="divide-y divide-slate-200 border-t border-slate-200 sm:border-0 dark:divide-slate-700 dark:border-slate-700">
-        {rows.map(row => (
+        {rows.map(({ row, name, code }) => (
           <li key={row.employeeId}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-4 py-4 hover:bg-slate-50 sm:grid-cols-[2fr_1fr_6rem] sm:gap-x-4 sm:px-6 dark:hover:bg-slate-800/70">
             <div className="flex min-w-0 items-center gap-3">
               <span aria-hidden="true" className="hidden size-10 shrink-0 items-center justify-center rounded-full bg-sky-50 font-semibold text-sky-800 sm:flex dark:bg-sky-950 dark:text-sky-200">
-                {Array.from(row.name.trim())[0]}
+                {name === row.name ? Array.from(name.trim())[0] : "?"}
               </span>
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 font-semibold">
-                  <bdi className="wrap-anywhere">{row.name}</bdi>
+                  <bdi className="wrap-anywhere">{name}</bdi>
                   {row.employeeId === viewerEmployeeId && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-200">自分</span>}
                 </p>
                 <p className="mt-1 text-sm wrap-anywhere text-slate-500 dark:text-slate-400">
-                  <span className="sm:sr-only">社員ID　</span><bdi>{row.employeeCode}</bdi>
+                  <span className="sm:sr-only">社員ID　</span><bdi>{code}</bdi>
                 </p>
               </div>
             </div>
@@ -69,7 +73,7 @@ export default function EmployeeList({ data: { viewerEmployeeId, employees }, op
               {row.canCreateTeam ? "付与済み" : "未付与"}
             </span>
             <button type="button" onClick={event => open(row, event.currentTarget)}
-              aria-label={row.name + "（" + row.employeeCode + "）の権限を" + (row.canCreateTeam ? "解除" : "付与")}
+              aria-label={name + "（" + code + "）の権限を" + (row.canCreateTeam ? "解除" : "付与")}
               className={"col-start-2 row-span-2 row-start-1 w-24 cursor-pointer rounded-lg border py-2.5 text-sm font-semibold sm:col-auto sm:row-auto " +
                 (row.canCreateTeam ? "border-slate-300 hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-700" :
                   "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-200")}>

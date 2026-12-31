@@ -43,6 +43,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     expect(actual.sort()).toEqual([
 
       // 共通基盤APIの権限。
+      ["test_app", "employee_registration_ops", "SELECT"],
+      ["test_app", "employee_registration_ops", "INSERT"],
       ["test_app", "companies", "SELECT"],
       ["test_app", "employees", "SELECT"],
       ["test_app", "employee_sessions", "SELECT"],
@@ -69,7 +71,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ].sort());
   });
 
-  test("管理者資格の確定時の照合はボードAPIだけが呼べる", async () => {
+  test("管理者資格の確定時の照合を両APIで利用できる", async () => {
     const result = await getDb().$client.query(`
       SELECT name, has_function_privilege(name, 'public.lock_company_admin(uuid,uuid)', 'EXECUTE') AS allowed
       FROM (VALUES ('test_app'), ('task_board_api')) AS roles(name)
@@ -77,7 +79,24 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     `);
     expect(result.rows).toEqual([
       { name: "task_board_api", allowed: true },
-      { name: "test_app", allowed: false },
+      { name: "test_app", allowed: true },
+    ]);
+  });
+
+  test("社員登録では社員4列と管理履歴6列への追記だけを追加する", async () => {
+    const result = await getDb().$client.query(`
+      SELECT relname, attname, action FROM pg_class t
+      JOIN pg_attribute a ON t.oid = a.attrelid
+      CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) AS action
+      WHERE t.relnamespace = 'public'::regnamespace AND t.relname IN ('employees','admin_events')
+        AND attnum > 0 AND NOT attisdropped AND has_column_privilege(current_user, t.oid, attnum, action)
+      ORDER BY relname, attname
+    `);
+    expect(result.rows).toEqual([
+      ...["actor_employee_id", "after_values", "company_id", "event_type", "occurred_at", "target_employee_id"]
+        .map(attname => ({ relname: "admin_events", attname, action: "INSERT" })),
+      ...["company_id", "email", "employee_code", "full_name"]
+        .map(attname => ({ relname: "employees", attname, action: "INSERT" })),
     ]);
   });
 

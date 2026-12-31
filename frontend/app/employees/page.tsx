@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLeaveWarning } from "@/app/use-leave-warning";
-import { grantMessages, type GrantStage } from "./grant-result";
+import { directoryMessages, isSaving, type AccessDenied, type DirectoryStage } from "./directory-save";
 import { listenForLogin } from "@/lib/login-change";
 import { loadDirectory, type Directory } from "./employees-api";
 import { capturePosition, restorePosition } from "./employee-position";
@@ -13,15 +13,15 @@ type Status = "loading" | "ready" | "failed" | "forbidden" | "login";
 export default function EmployeesPage() {
   const [data, setData] = useState<Directory | null>(null);
   const [status, setStatus] = useState<Status>("loading");
-  const refresh = useRef<() => void>(() => {});
+  const refresh = useRef<(denied?: AccessDenied) => void>(() => {});
 
   const list = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const flightRef = useRef<AbortController | null>(null);
   const position = useRef<ReturnType<typeof capturePosition> | null>(null);
-  const [save, setSave] = useState<{ viewer: string; stage: GrantStage } | null>(null);
+  const [save, setSave] = useState<{ viewer: string; stage: DirectoryStage } | null>(null);
   const [checkingLogin, setCheckingLogin] = useState(false);
-  const busy = save?.stage === "saving";
+  const busy = isSaving(save?.stage);
   useLeaveWarning(busy);
   // 保存中の警告が解除された後に移動する。移動が止められてもログインへのリンクを残す。
   useEffect(() => {
@@ -69,7 +69,9 @@ export default function EmployeesPage() {
       // 一覧が先着しても同じ社員の保存応答を待つ。社員が変われば操作を引き継がない。
       viewer = result.viewerEmployeeId;
       setCheckingLogin(false);
-      setSave(previous => previous?.viewer === result.viewerEmployeeId && previous.stage === "saving" ? previous : null);
+      // 一覧に同じIDがあっても、今回の登録が成功したかは確定しない。
+      setSave(previous => previous?.viewer === result.viewerEmployeeId &&
+        (isSaving(previous.stage) || previous.stage === "uncertain") ? previous : null);
       setData(result);
       setStatus("ready");
     }
@@ -80,7 +82,11 @@ export default function EmployeesPage() {
     function restore(event: PageTransitionEvent) {
       if (event.persisted) void verify();
     }
-    refresh.current = verify;
+    refresh.current = denied => {
+      if (!denied) return void verify();
+      discard();
+      setStatus(denied);
+    };
     const unsubscribe = listenForLogin(() => {
       // 通知には本人情報がない。再確認が済むまで遅い更新応答も含めて案内を伏せる。
       setCheckingLogin(true);
@@ -119,7 +125,7 @@ export default function EmployeesPage() {
         {(status === "failed" || status === "forbidden") && (
           <div className="space-y-5">
             <div role="alert" className="space-y-2">
-              {save && !checkingLogin && <p className="font-semibold">{grantMessages[save.stage]}</p>}
+              {save && !checkingLogin && <p className="font-semibold">{directoryMessages[save.stage]}</p>}
               <p>{status === "failed" ? "社員一覧と権限を確認できませんでした。" : "社員管理は会社管理者のみ利用できます。"}</p>
             </div>
             <button type="button" className="mr-6 cursor-pointer underline" onClick={() => refresh.current()}>再試行</button>
@@ -128,7 +134,8 @@ export default function EmployeesPage() {
         )}
         {data && <div key={data.viewerEmployeeId} ref={list} hidden={!ready} inert={!ready}>
           <EmployeeDirectory data={data} ready={ready} busy={busy} openerRef={openerRef} flightRef={flightRef}
-            report={stage => setSave({ viewer: data.viewerEmployeeId, stage })} refresh={() => refresh.current()} />
+            report={stage => setSave(stage ? { viewer: data.viewerEmployeeId, stage } : null)}
+            refresh={denied => refresh.current(denied)} />
         </div>}
       </div>
     </main>

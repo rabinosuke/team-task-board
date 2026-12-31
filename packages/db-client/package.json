@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./lock-company-admin": "./src/lock-company-admin.ts",
     "./read-snapshot": "./src/read-snapshot.ts",
     "./testing": "./src/testing.ts"
   },

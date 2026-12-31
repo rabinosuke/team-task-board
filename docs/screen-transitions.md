@@ -120,7 +120,7 @@ flowchart TD
     ReviewGrant -->|キャンセル| Employees
     ReviewGrant -->|確定| GrantSaving["権限を保存中"]
     GrantSaving -->|応答受信・通信切断| GrantReload["社員一覧と権限を再取得"]
-    GrantReload -->|両方の取得に成功・確認の継続なし| Employees
+    GrantReload -->|取得成功・通常の一覧表示| Employees
     ReviewGrant -->|タブ復帰で本人と対象を再確認| GrantReload
     GrantReload -->|本人・対象が変わらず確認を継続| ReviewGrant
     GrantReload -->|401を受信・離脱警告を解除| Login
@@ -132,10 +132,31 @@ flowchart TD
     GrantSaving -->|画面復帰時も本人と権限を再確認| GrantReload
     Teams -->|ログイン交代・画面復帰で再取得| Teams
     Employees -->|チーム一覧に戻る| Teams
-    Employees --> Manual["社員の手入力登録"]
+    Employees -->|社員を追加| Manual["社員の手入力登録"]
+    Manual -->|重複なしでキャンセル・Esc| Employees
+    Manual -->|重複後にキャンセル・Esc、検索条件を保持| GrantReload
+    Manual -->|タブ復帰で本人を再確認| GrantReload
+    GrantReload -->|入力中の同じ管理者を確認、入力位置を復元| Manual
+    Manual -->|複数行の入力を拒否・該当欄へ| Manual
+    Manual -->|入力検査に成功して登録| Register["社員と管理履歴を保存"]
+    Register -->|入力不備・案内にフォーカス| InvalidRegistration["入力を修正するまで再送停止"]
+    InvalidRegistration -->|入力を修正| Manual
+    InvalidRegistration -->|重複なしでキャンセル・Esc| Employees
+    InvalidRegistration -->|重複後にキャンセル・Esc| GrantReload
+    Register -->|社員ID重複| Duplicate["社員ID欄へ戻し、同じIDの再送を停止"]
+    Duplicate -->|NFCで異なる社員IDに訂正| Manual
+    Duplicate -->|キャンセル・Esc、検索条件を保持| GrantReload
+    Register -->|応答喪失・503| Unknown["内容を保持し結果不明の案内にフォーカス"]
+    Unknown -->|再送を改めて選択・同じ操作IDと内容| Register
+    Unknown -->|一覧に戻る・Esc| CheckId["条件を解除して結果不明の案内を保持"]
+    CheckId -->|再送せず取得| GrantReload
+    GrantReload -->|結果不明から復帰、社員IDの有無だけを案内| Employees
+    Register -->|登録完了・再送受付済み、条件を解除| GrantReload
+    Register -->|操作IDの別内容での再利用、一覧に戻る| GrantReload
+    Register -->|401| Login
+    Register -->|403| GrantReset
     Employees --> CSV["CSV取込"]
     Employees --> Invite["招待管理"]
-    Manual -->|登録完了| Employees
     CSV -->|ファイルを選ぶ| CSVReview["取込内容の確認"]
     CSVReview -->|登録完了| CSVResult["登録結果"]
     CSVResult -->|閉じる| CSV

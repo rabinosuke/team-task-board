@@ -162,6 +162,13 @@
       "when": 1798638740823,
       "tag": "0022_manage_team_creation_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798650267990,
+      "tag": "0023_register_employee",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { readEmployeeDirectory, type DirectoryEmployee } from "@team-task-board/contracts/employees";
+import { readEmployeeDirectory, type DirectoryEmployee, type EmployeeRegistration } from "@team-task-board/contracts/employees";
 import { readTeamCreationGrants, type GrantChange } from "@team-task-board/board-contracts/team-creation-grants";
 
 export type EmployeeRow = DirectoryEmployee & { canCreateTeam: boolean };
@@ -53,4 +53,29 @@ export async function saveGrant(change: GrantChange, signal: AbortSignal) {
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
   });
   return response.status;
+}
+
+export async function postEmployee(input: EmployeeRegistration, operationId: string, signal: AbortSignal) {
+  try {
+    const response = await fetch("/api/employees", {
+      method: "POST", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      headers: { "Content-Type": "application/json", "Idempotency-Key": operationId }, body: JSON.stringify(input),
+    });
+    switch (response.status) {
+      case 204: return response.headers.get("Idempotency-Replayed") === "true" ? "replayed" : "registered";
+      case 401: return "login";
+      case 403: return "forbidden";
+      case 400: return "invalid";
+      case 409: {
+        const body: unknown = await response.json();
+        if (body && typeof body === "object" && "code" in body) {
+          if (body.code === "employee_code_taken") return "duplicate";
+          if (body.code === "operation_reused") return "reused";
+        }
+      }
+    }
+  } catch {
+    // 送信後の通信断・タイムアウトでは登録が確定している場合がある。
+  }
+  return "uncertain";
 }

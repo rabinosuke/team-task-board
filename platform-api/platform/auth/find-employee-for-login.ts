@@ -1,33 +1,29 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { normalizeEmployeeCode } from "@team-task-board/contracts/employees";
 import { getDb } from "@team-task-board/db-client";
+import { readSnapshot } from "@team-task-board/db-client/read-snapshot";
 import { companies, employees } from "@/db/schema/accounts";
 
-// ログイン画面に入力された会社IDと社員IDで、社員を探す。
-export async function findEmployeeForLogin(
-  companyCode: string,
-  employeeCode: string,
-) {
-    // ログインで社員を検索するときに、DB操作に使うDrizzleを取得する。
-  const db = getDb();
-  const [employee] = await db
-    // ログイン処理で使う3項目を取得する。
-    .select({
-      employeeId: employees.id,
-      passwordHash: employees.passwordHash,
-      activatedAt: employees.activatedAt,
-    })
-    .from(employees)
-    // 社員が所属する会社を、DB内部の会社IDで結び付ける。
-    .innerJoin(companies, eq(employees.companyId, companies.id))
-    // 画面から入力された会社IDと社員IDの両方が一致する行を探す。
-    .where(
-      and(
-        eq(companies.companyCode, companyCode),
-        eq(employees.employeeCode, employeeCode),
-      ),
-    )
-    .limit(1);
+export async function findEmployeeForLogin(companyCode: string, employeeCode: string) {
+  return getDb().transaction(async tx => {
+    const selectEmployee = () => tx
+      .select({
+        employeeId: employees.id,
+        passwordHash: employees.passwordHash,
+        activatedAt: employees.activatedAt,
+      })
+      .from(employees)
+      .innerJoin(companies, eq(employees.companyId, companies.id));
 
-  // 該当する社員がいなければ null を返す。
-  return employee ?? null;
+    // 以前から表記の違うIDを使い分けている社員には、従来の完全一致を優先する。
+    const company = eq(companies.companyCode, companyCode);
+    const [exact] = await selectEmployee().where(and(company, eq(employees.employeeCode, employeeCode))).limit(1);
+    if (exact) return exact;
+
+    // 完全一致がない場合だけ、会社内でNFCが一意のときに限り表記違いを受け付ける。
+    const matches = await selectEmployee().where(and(company,
+      sql`normalize(${employees.employeeCode}, NFC) = ${normalizeEmployeeCode(employeeCode)}`,
+    )).limit(2);
+    return matches.length === 1 ? matches[0] : null;
+  }, readSnapshot);
 }

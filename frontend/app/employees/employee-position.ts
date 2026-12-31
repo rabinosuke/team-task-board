@@ -1,12 +1,18 @@
+export function captureSelection(input: HTMLInputElement) {
+  return { input, from: input.selectionStart ?? 0, to: input.selectionEnd ?? 0,
+    direction: input.selectionDirection ?? "none" };
+}
+
+export function restoreSelection({ input, from, to, direction }: ReturnType<typeof captureSelection>) {
+  input.setSelectionRange(from, to, direction);
+}
+
 // 社員IDをキーにした同じ行が残れば、上に社員が追加・削除されても表示位置を保てる。
 export function capturePosition(list: HTMLDivElement, opener: HTMLButtonElement | null) {
   const active = document.activeElement;
   const control = (active instanceof HTMLInputElement || active instanceof HTMLButtonElement) &&
     list.contains(active) && !active.closest("dialog") ? active : null;
-  const selection = control instanceof HTMLInputElement && control.type === "search" ? {
-    input: control, from: control.selectionStart ?? 0, to: control.selectionEnd ?? 0,
-    direction: control.selectionDirection ?? "none",
-  } : null;
+  const selection = control instanceof HTMLInputElement && control.type === "search" ? captureSelection(control) : null;
 
   const middle = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
   // 確認中は画面中央もフォーカスもダイアログ内なので、開いた行を直接追跡する。
@@ -35,5 +41,5 @@ export function restorePosition(list: HTMLDivElement, position: ReturnType<typeo
   }
   if (!control || !list.contains(control) || active?.closest("dialog")) return;
   if (active !== control) control.focus({ preventScroll: true });
-  if (selection) selection.input.setSelectionRange(selection.from, selection.to, selection.direction);
+  if (selection) restoreSelection(selection);
 }
