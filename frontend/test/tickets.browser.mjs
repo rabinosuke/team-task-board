@@ -196,6 +196,27 @@ function scenario(name, run) {
   });
 }
 
+// 長い列では、移動先の中央へスクロールすると押下後に別のカードからドラッグが始まる。
+// IDで対象を選び、移動元と同じ高さで隣の列に落とす。実際の更新先も確認する。
+async function dragBoardCard(page, id, target) {
+  const article = page.getByRole("article").filter({ has: page.locator(`[data-ticket-id="${id}"]`) });
+  await article.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const from = await article.boundingBox();
+  const to = await target.boundingBox();
+  assert.ok(from && to);
+  const y = from.y + from.height / 2;
+  assert.ok(y >= to.y && y < to.y + to.height);
+  const sent = page.waitForRequest(r => r.method() === "PATCH" && r.url().endsWith("/status"));
+  await page.mouse.move(from.x + from.width / 2, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(to.x + to.width / 2, y, { steps: 12 });
+  } finally {
+    await page.mouse.up();
+  }
+  assert.ok((await sent).url().endsWith(`/tickets/${id}/status`), "ドラッグしたチケットと更新先が異なる");
+}
+
 scenario("画面離脱で入力を破棄し、別のチケットに遅れた応答を適用しない", async ({ page, dialog, create, detail }) => {
   const first = await create("遅延A");
   const second = await create("遅延B");
@@ -255,7 +276,7 @@ scenario("ドラッグ確定までカードを開かず、保存後の再読込�
   });
   const card = button(page, title);
   const target = page.locator('section[aria-label="作業中"]');
-  await card.dragTo(target);
+  await dragBoardCard(page, id, target);
   await page.getByText("ステータスを保存中…").waitFor();
   assert.equal(await card.isDisabled(), true);
   release.resolve();
@@ -5436,19 +5457,7 @@ for (const action of ["起票", "詳細", "ドラッグ", "申請承認"]) {
       await page.context().clearCookies();
       const received = page.waitForResponse(r => r.url() === target && r.status() === 401);
       if (action === "ドラッグ") {
-        // 複数行あるとスクロール直後のドラッグ開始位置が隣のカードにずれることがある。
-        const article = page.getByRole("article").filter({ has: row.card });
-        await article.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
-        assert.equal(await row.card.getAttribute("data-ticket-id"), row.id);
-        const from = await article.boundingBox();
-        const to = await page.locator('section[aria-label="作業中"]').boundingBox();
-        assert.ok(from && to);
-        // 長い列の中心まで画面をスクロールせず、同じ高さで隣の列に移動する。
-        const y = from.y + from.height / 2;
-        await page.mouse.move(from.x + from.width / 2, y);
-        await page.mouse.down();
-        await page.mouse.move(to.x + to.width / 2, y, { steps: 12 });
-        await page.mouse.up();
+        await dragBoardCard(page, row.id, page.locator('section[aria-label="作業中"]'));
       } else {
         await button(dialog, action === "起票" ? "起票" : approval ? "承認する" : "作業中").click();
       }
@@ -5757,3 +5766,713 @@ scenario("一覧と詳細の復帰・編集中に別の社員がアーカイブ�
   assert.equal(writes, 0);
   assert.equal((await ctx.detail(row.id)).title, row.title);
 });
+
+// 同じ会社での一括実行と個別実行で、各ケースの開始状態をそろえる。
+const sortField = page => page.getByRole("combobox", { name: "並び順", exact: true });
+
+async function prepareSort(ctx, page = ctx.page) {
+  const path = ctx.root + "/board";
+  const response = await page.request.get(path);
+  assert.equal(response.status(), 200);
+  const board = await response.json();
+  const expectedViewerEmployeeId = board.team.viewerEmployeeId;
+  const write = (sortOrder, expectedSortOrder = "newest_first") => page.request.patch(path, {
+    data: { expectedViewerEmployeeId, expectedSortOrder, sortOrder },
+  });
+  if (board.sortOrder !== "newest_first") {
+    assert.equal((await write("newest_first", board.sortOrder)).status(), 204);
+    await page.reload();
+  }
+  await waitForSort(page, "newest_first");
+  return { path, write, expectedViewerEmployeeId };
+}
+
+async function waitForSort(page, order, disabled = false) {
+  // 詳細モーダルの背後にある選択欄も含め、履歴用に隠れた別画面は除く。
+  await page.waitForFunction(({ order, disabled }) => Array.from(document.querySelectorAll("main label select"))
+    .some(el => el.checkVisibility() && el.labels[0]?.textContent.includes("並び順") &&
+      el.value === order && el.disabled === disabled), { order, disabled });
+}
+
+scenario("カードの並び順・通常と担当者別で同一期限と期限なしを並べ、再ログインしても自分の設定を保つ", async ctx => {
+  const { page, dialog } = ctx;
+  const { path, expectedViewerEmployeeId } = await prepareSort(ctx);
+  const prefix = "確認用" + crypto.randomUUID();
+  const ids = [];
+  for (const [i, dueDate] of ["2028-03-01", "", "2028-01-10", "2028-03-01"].entries()) {
+    ids.push(await ctx.create(prefix + i, { dueDate, assigneeEmployeeId: expectedViewerEmployeeId }));
+  }
+  const before = await ctx.detail(ids[0]);
+  const other = await ctx.member("one");
+  const otherOrder = (await (await other.request.get(path)).json()).sortOrder;
+  await page.reload();
+  await waitForSort(page, "newest_first");
+  const cards = async (indices, root = page) => {
+    const actual = await root.locator('section[aria-label="未着手"] [data-ticket-id]')
+      .evaluateAll(elements => elements.map(el => el.dataset.ticketId));
+    assert.deepEqual(actual.filter(id => ids.includes(id)), indices.map(i => ids[i]));
+  };
+  const writes = [];
+  page.on("request", r => { if (r.url() === path && r.method() === "PATCH") writes.push(r.postDataJSON()); });
+  await cards([3, 2, 1, 0]);
+  await sortField(page).selectOption("oldest_first");
+  await waitForSort(page, "oldest_first");
+  await cards([0, 1, 2, 3]);
+  await button(page, "担当者別").click();
+  await button(page, "自分の担当").click();
+  const mine = page.locator('section[aria-label="自分"]');
+  await cards([0, 1, 2, 3], mine);
+  await sortField(page).selectOption("due_soonest");
+  await waitForSort(page, "due_soonest");
+  await cards([2, 3, 0, 1], mine);
+  await button(page, prefix + 2).click();
+  await button(dialog, "閉じる").click();
+  assert.equal(await button(page, "自分の担当").getAttribute("aria-pressed"), "true");
+  await button(page, "通常").click();
+  await cards([2, 3, 0, 1]);
+  assert.deepEqual(writes, [
+    { expectedViewerEmployeeId, expectedSortOrder: "newest_first", sortOrder: "oldest_first" },
+    { expectedViewerEmployeeId, expectedSortOrder: "oldest_first", sortOrder: "due_soonest" },
+  ]);
+  assert.deepEqual(await ctx.detail(ids[0]), before);
+  assert.equal((await (await other.request.get(path)).json()).sortOrder, otherOrder);
+  await signIn(page, "leader");
+  await page.goto(ctx.board);
+  await waitForSort(page, "due_soonest");
+  assert.equal(await button(page, "すべて").getAttribute("aria-pressed"), "true");
+  await cards([2, 3, 0, 1]);
+  await page.setViewportSize({ width: 390, height: 760 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await sortField(page).selectOption("newest_first");
+  await waitForSort(page, "newest_first");
+  await cards([3, 2, 1, 0]);
+});
+
+scenario("カードの並び順・他の画面で先に変えた設定を上書きしない", async ctx => {
+  const { page } = ctx;
+  const { write, path } = await prepareSort(ctx);
+  assert.equal((await write("due_soonest")).status(), 204);
+  const result = page.waitForResponse(r => r.url() === path && r.request().method() === "PATCH");
+  await sortField(page).selectOption("oldest_first");
+  assert.equal((await result).status(), 409);
+  await waitForSort(page, "due_soonest");
+  await page.getByRole("alert").filter({ hasText: "別の画面で並び順" }).waitFor();
+  assert.equal((await ctx.get("/board")).sortOrder, "due_soonest");
+  assert.equal((await write("newest_first", "due_soonest")).status(), 204);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await waitForSort(page, "newest_first");
+});
+
+for (const lost of [false, true]) {
+  scenario("カードの並び順・" + (lost ? "応答喪失" : "確定") + "の後に一覧取得が失敗しても再送しない", async ctx => {
+    const { page } = ctx;
+    const { path } = await prepareSort(ctx);
+    let writes = 0, reads = 0, documents = 0;
+    page.on("request", r => { if (r.isNavigationRequest()) documents++; });
+    await page.route(path, async route => {
+      if (route.request().method() === "GET") return ++reads === 1 ? route.fulfill({ status: 503 }) : route.continue();
+      writes++;
+      const response = await route.fetch();
+      assert.equal(response.status(), 204);
+      return lost ? route.abort("failed") : route.fulfill({ response });
+    });
+    await sortField(page).selectOption("oldest_first");
+    const retry = button(page, "再試行");
+    await retry.waitFor();
+    assert.equal((await page.locator("body").innerText()).includes("保存しました"), !lost);
+    assert.equal(await sortField(page).count(), 0);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await retry.click();
+    await waitForSort(page, "oldest_first");
+    if (lost) await page.getByRole("alert").filter({ hasText: "保存結果が不明" }).waitFor();
+    assert.equal((await ctx.get("/board")).sortOrder, "oldest_first");
+    assert.deepEqual({ writes, reads, documents }, { writes: 1, reads: 2, documents: 0 });
+  });
+}
+
+for (const failed of [false, true]) {
+  scenario("カードの並び順・保存保留中の連続操作を防ぎ、社員交代後は古い応答を破棄する・" +
+    (failed ? "本人確認に失敗中" : "本人確認済み"), async ctx => {
+    const { page } = ctx;
+    const { path, expectedViewerEmployeeId } = await prepareSort(ctx);
+    const other = await prepareSort(ctx, await ctx.member());
+    assert.notEqual(other.expectedViewerEmployeeId, expectedViewerEmployeeId);
+    assert.equal((await other.write("oldest_first")).status(), 204);
+    const hold = await holdSortResponse(page, path, "PATCH");
+    let writes = 0;
+    page.on("request", r => { if (r.url() === path && r.method() === "PATCH") writes++; });
+    try {
+      const field = sortField(page);
+      await field.selectOption("due_soonest");
+      assert.equal(await hold.captured, 204);
+      assert.equal(await field.isDisabled(), true);
+      await field.evaluate(el => { el.value = "oldest_first"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+      const ended = page.waitForEvent(failed ? "requestfinished" : "requestfailed",
+        r => r.url() === path && r.method() === "PATCH");
+      if (failed) await page.route(path, route => route.fulfill({ status: 503 }), { times: 2 });
+      const check = page.waitForResponse(r => r.url() === path && r.status() === 200 && r.request().method() === "GET");
+      await signIn(await page.context().newPage(), "one");
+      if (failed) {
+        const retry = button(page, "再試行");
+        await retry.waitFor();
+        hold.release();
+        await ended;
+        const again = page.waitForResponse(r => r.url() === path && r.status() === 503);
+        await retry.click();
+        await again;
+        await retry.waitFor();
+        assert.doesNotMatch(await page.locator("body").innerText(), /保存しました|並び順|反映中/);
+        await retry.click();
+      }
+      const next = await (await check).json();
+      assert.equal(next.team.viewerEmployeeId, other.expectedViewerEmployeeId);
+      assert.equal(next.sortOrder, "oldest_first");
+      await page.locator("main:visible header").getByText("メンバー", { exact: true }).waitFor();
+      await waitForSort(page, next.sortOrder);
+      if (!failed) {
+        hold.release();
+        await ended;
+      }
+      await waitForSort(page, "oldest_first");
+      assert.equal((await ctx.get("/board")).sortOrder, next.sortOrder);
+      assert.doesNotMatch(await page.locator("body").innerText(), /並び順を保存|反映中|前の操作/);
+      assert.equal(writes, 1);
+    } finally { hold.release(); }
+  });
+}
+
+scenario("カードの並び順・起票とステータス変更後も選択した順と絞り込みを保持する", async ctx => {
+  const { page, dialog } = ctx;
+  const { path } = await prepareSort(ctx);
+  const title = "並び順を保持" + crypto.randomUUID();
+  await button(page, "未割当").click();
+  await sortField(page).selectOption("due_soonest");
+  await waitForSort(page, "due_soonest");
+  await button(page, "＋ 新規起票").click();
+  await dialog.locator("input[name=title]").fill(title);
+  await dialog.locator("input[name=dueDate]").fill("2028-01-01");
+  await button(dialog, "起票").click();
+  await button(page, title).click();
+  const latest = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+  await button(dialog, "作業中").click();
+  const result = await (await latest).json();
+  await button(dialog, "閉じる").click();
+  const column = page.locator('section[aria-label="作業中"]');
+  await button(column, title).waitFor();
+  assert.equal(await button(page, "未割当").getAttribute("aria-pressed"), "true");
+  assert.equal(await sortField(page).inputValue(), "due_soonest");
+  assert.equal(result.sortOrder, "due_soonest");
+  const ids = result.columns.find(c => c.workStatus === "in_progress").tickets
+    .filter(t => !t.assigneeEmployeeId).map(t => t.id);
+  assert.deepEqual(await column.locator("[data-ticket-id]").evaluateAll(els => els.map(el => el.dataset.ticketId)), ids);
+});
+
+scenario("カードの並び順・本人再確認の前に送った変更が後から確定しても保存し直さない", async ctx => {
+  const { page } = ctx;
+  const { path } = await prepareSort(ctx);
+  const entered = Promise.withResolvers(), send = Promise.withResolvers();
+  let writes = 0, reads = 0;
+  await page.route(path, async route => {
+    if (route.request().method() === "GET") {
+      reads++;
+      return route.continue();
+    }
+    writes++;
+    entered.resolve();
+    await send.promise;
+    return route.continue();
+  });
+  try {
+    await sortField(page).selectOption("oldest_first");
+    await entered.promise;
+    const checked = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal((await (await checked).json()).sortOrder, "newest_first");
+    await sortField(page).waitFor();
+    assert.equal(await sortField(page).isDisabled(), true);
+    send.resolve();
+    await waitForSort(page, "oldest_first");
+    assert.deepEqual({ writes, reads }, { writes: 1, reads: 2 });
+  } finally {
+    send.resolve();
+  }
+});
+
+for (const renew of [false, true]) {
+  scenario("カードの並び順・" + (renew ? "再ログイン後の古い401ではボードに留まる" : "失効中はログインに戻る"), async ctx => {
+    const { page } = ctx;
+    const { path } = await prepareSort(ctx);
+    const hold = await holdSortResponse(page, path, "PATCH");
+    let writes = 0;
+    page.on("request", r => { if (r.url() === path && r.method() === "PATCH") writes++; });
+    try {
+      await page.context().clearCookies();
+      await sortField(page).selectOption("due_soonest");
+      assert.equal(await hold.captured, 401);
+      if (renew) {
+        const confirmed = page.waitForResponse(r => r.url() === path && r.status() === 200);
+        await signIn(await page.context().newPage(), "leader");
+        await (await confirmed).finished();
+        await sortField(page).waitFor();
+      }
+      hold.release();
+      if (renew) {
+        await page.getByText(/前の操作を終了しました/).waitFor();
+        assert.equal(page.url(), ctx.board);
+        await waitForSort(page, "newest_first");
+      } else {
+        await page.getByRole("heading", { name: "社員ログイン" }).waitFor();
+      }
+      assert.equal(writes, 1);
+    } finally {
+      hold.release();
+    }
+  });
+}
+
+// ボードのGETとPATCHは同じURL。サーバーでの確定と画面への到達を分けて観測する。
+async function holdSortResponse(page, path, method) {
+  const captured = Promise.withResolvers(), resume = Promise.withResolvers();
+  let held = false;
+  await page.route(path, async route => {
+    if (held || route.request().method() !== method) return route.fallback();
+    held = true;
+    const response = await route.fetch();
+    captured.resolve(response.status());
+    const status = await resume.promise;
+    await route.fulfill({ response, status: status ?? response.status() }).catch(() => {});
+  });
+  return { captured: captured.promise, release: resume.resolve };
+}
+
+const sortSaved = page => page.getByText("並び順を保存しました。", { exact: true });
+
+for (const stage of ["PATCH", "GET"]) {
+  scenario("カードの並び順・重なり・" + stage + "の応答待ちに開いた詳細の編集権限を再確認する", async ctx => {
+    const user = await ctx.member();
+    const { path, expectedViewerEmployeeId } = await prepareSort(ctx, user);
+    const permit = granted => updateSettings(ctx, { editScope: "selected_members" }, [
+      { employeeId: expectedViewerEmployeeId, code: "edit", granted },
+    ]);
+    await permit(true);
+    const row = await recoveryItem(ctx, "board", user);
+    const dialog = panel(user);
+    const hold = await holdSortResponse(user, path, stage);
+    let reads = 0, writes = 0;
+    user.on("request", req => {
+      if (req.url() === row.detail && req.method() === "GET") reads++;
+      if (req.method() === "PATCH") writes++;
+    });
+    try {
+      await sortField(user).selectOption("oldest_first");
+      assert.equal(await hold.captured, stage === "PATCH" ? 204 : 200);
+      await row.card.click();
+      await button(dialog, "編集").click();
+      await dialog.locator("[name=title]").fill("権限変更前");
+      await permit(false);
+      const current = await (await user.request.get(row.detail)).json();
+      assert.equal(current.ticket.canEdit, false);
+      const refreshed = user.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+      hold.release();
+      assert.equal((await (await refreshed).json()).sortOrder, "oldest_first");
+      await waitForSort(user, "oldest_first");
+      await dialog.waitFor();
+      assert.equal(await button(dialog, "保存する").isVisible(), false, "権限を失った編集欄が残った");
+      assert.equal(await button(dialog, "編集").isVisible(), false);
+      assert.deepEqual({ reads, writes }, { reads: 2, writes: 1 });
+      assert.equal((await ctx.detail(row.id)).title, row.title);
+    } finally { hold.release(); }
+  });
+}
+
+scenario("カードの並び順・重なり・詳細の再確認に失敗しても再試行で編集内容と選択を戻す", async ctx => {
+  const { page, dialog } = ctx;
+  const { path } = await prepareSort(ctx);
+  const row = await recoveryItem(ctx, "board");
+  const hold = await holdSortResponse(page, path, "PATCH");
+  let reads = 0, details = 0, writes = 0;
+  page.on("request", req => {
+    if (req.method() === "PATCH") writes++;
+    if (req.url() === path && req.method() === "GET") reads++;
+    if (req.url() === row.detail && req.method() === "GET") details++;
+  });
+  try {
+    await sortField(page).selectOption("oldest_first");
+    assert.equal(await hold.captured, 204);
+    await row.card.click();
+    await button(dialog, "編集").click();
+    const field = dialog.locator("input[name=title]");
+    const draft = "再確認中のタイトル";
+    await field.fill(draft);
+    await selectDraft(field);
+    await page.route(row.detail, route => route.fulfill({ status: 503 }), { times: 1 });
+    hold.release();
+    const retry = button(page, "再試行");
+    await retry.waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.match(await page.locator("main:visible h1").innerText(), /保存しました/);
+    const checking = await holdSortResponse(page, row.detail, "GET");
+    try {
+      await retry.click();
+      assert.equal(await checking.captured, 200);
+      assert.equal(await dialog.count(), 0);
+    } finally { checking.release(); }
+    await waitForSort(page, "oldest_first");
+    await dialog.waitFor();
+    await checkDraft(field, draft);
+    assert.deepEqual({ writes, reads, details }, { writes: 1, reads: 2, details: 3 });
+    assert.equal((await ctx.detail(row.id)).title, row.title);
+  } finally { hold.release(); }
+});
+
+for (const failed of [false, true]) {
+  scenario("カードの並び順・重なり・起票の再取得が引き継いでも新しいカードが届くまで再選択を止める・" +
+    (failed ? "再試行" : "成功"), async ctx => {
+    const { page, dialog } = ctx;
+    const { path } = await prepareSort(ctx);
+    const title = "反映中の起票" + crypto.randomUUID();
+    const writes = [];
+    let creates = 0;
+    page.on("request", req => {
+      if (req.method() === "PATCH" && req.url() === path) writes.push(req.postDataJSON());
+      if (req.method() === "POST" && req.url() === ctx.root + "/tickets") creates++;
+    });
+    const first = await holdSortResponse(page, path, "GET");
+    const field = sortField(page);
+    await field.selectOption("due_soonest");
+    assert.equal(await first.captured, 200);
+    const second = await holdSortResponse(page, path, "GET");
+    try {
+      const aborted = page.waitForEvent("requestfailed", req => req.url() === path && req.method() === "GET");
+      await button(page, "＋ 新規起票").click();
+      await dialog.locator("[name=title]").fill(title);
+      await button(dialog, "起票").click();
+      assert.equal(await second.captured, 200);
+      first.release();
+      await aborted;
+      await page.getByText("起票しました。", { exact: true }).waitFor();
+      assert.equal((await ctx.get("/board")).sortOrder, "due_soonest");
+      assert.equal(await field.inputValue(), "newest_first");
+      assert.equal(await field.isDisabled(), true, "後続の取得中に再選択できた");
+      assert.equal(await sortSaved(page).isVisible(), false);
+      assert.equal(await button(page, title).count(), 0);
+      second.release(failed ? 503 : 200);
+      if (failed) {
+        const retry = button(page, "再試行");
+        await retry.waitFor();
+        assert.equal(await field.isVisible(), false);
+        assert.match(await page.locator("main:visible h1").innerText(), /保存しました/);
+        await retry.click();
+      }
+      await waitForSort(page, "due_soonest");
+      await button(page, title).waitFor();
+      await sortSaved(page).waitFor();
+      const saved = page.waitForResponse(r => r.url() === path && r.request().method() === "PATCH");
+      await field.selectOption("oldest_first");
+      assert.equal((await saved).status(), 204);
+      await waitForSort(page, "oldest_first");
+      assert.deepEqual(writes.map(row => row.expectedSortOrder), ["newest_first", "due_soonest"]);
+      assert.equal(creates, 1);
+    } finally {
+      first.release();
+      second.release();
+    }
+  });
+}
+
+for (const mode of ["保存応答後に取得", "先に復帰", "先に復帰して再取得失敗"]) {
+  scenario("カードの並び順・重なり・他画面で変更済みのとき古い成功を出さない・" + mode, async ctx => {
+    const { page } = ctx;
+    const { path, write } = await prepareSort(ctx);
+    const hold = await holdSortResponse(page, path, "PATCH");
+    const field = sortField(page);
+    let writes = 0;
+    page.on("request", r => { if (r.url() === path && r.method() === "PATCH") writes++; });
+    try {
+      await field.selectOption("oldest_first");
+      assert.equal(await hold.captured, 204);
+      assert.equal((await write("due_soonest", "oldest_first")).status(), 204);
+      if (mode !== "保存応答後に取得") {
+        const checked = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        assert.equal((await (await checked).json()).sortOrder, "due_soonest");
+        await waitForSort(page, "due_soonest", true);
+      }
+      const fail = mode === "先に復帰して再取得失敗";
+      if (fail) await page.route(path, route => route.fulfill({ status: 503 }), { times: 1 });
+      const next = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+      hold.release();
+      assert.equal((await next).status(), fail ? 503 : 200);
+      if (fail) {
+        const retry = button(page, "再試行");
+        await retry.waitFor();
+        assert.doesNotMatch(await page.locator("main:visible").innerText(), /保存しました/);
+        await retry.click();
+      }
+      await waitForSort(page, "due_soonest");
+      assert.equal(await sortSaved(page).isVisible(), false, "現在の順に古い保存成功が表示された");
+      assert.equal(writes, 1);
+      assert.equal((await ctx.get("/board")).sortOrder, "due_soonest");
+    } finally { hold.release(); }
+  });
+}
+
+// 最初のGET中断と、後続GETの画面反映は別のタイミング。後続を保留したまま操作を調べる。
+for (const mode of ["並び順が引き継ぐ", "並び順が引き継いで再試行", "移動が引き継ぐ"]) {
+  scenario("カードの並び順・再確認・ドラッグ後の操作制限・" + mode, async ctx => {
+    const { page } = ctx;
+    const { path } = await prepareSort(ctx);
+    const title = "移動と並び順" + crypto.randomUUID();
+    const id = await ctx.create(title);
+    await page.reload();
+    await waitForSort(page, "newest_first");
+    const todo = page.locator('section[aria-label="未着手"]');
+    const doing = page.locator('section[aria-label="作業中"]');
+    const done = page.locator('section[aria-label="完了"]');
+    const card = button(todo, title);
+    const moves = [];
+    let writes = 0, reads = 0;
+    page.on("request", r => {
+      if (r.url() === path && r.method() === "PATCH") writes++;
+      if (r.url() === path && r.method() === "GET") reads++;
+      if (r.url() === ctx.root + "/tickets/" + id + "/status" && r.method() === "PATCH") {
+        moves.push(r.postDataJSON().expectedWorkStatus);
+      }
+    });
+    const patch = await holdSortResponse(page, path, "PATCH");
+    const first = await holdSortResponse(page, path, "GET");
+    const moveLast = mode === "移動が引き継ぐ";
+    const retry = mode.endsWith("再試行");
+    let second;
+    try {
+      await sortField(page).selectOption("oldest_first");
+      assert.equal(await patch.captured, 204);
+      if (moveLast) {
+        patch.release();
+        assert.equal(await first.captured, 200);
+        second = await holdSortResponse(page, path, "GET");
+      }
+      const aborted = page.waitForEvent("requestfailed", r => r.url() === path && r.method() === "GET");
+      await dragBoardCard(page, id, doing);
+      await page.getByText(/「作業中」に移動しました/).waitFor();
+      if (!moveLast) {
+        assert.equal(await first.captured, 200);
+        assert.equal(await card.isDisabled(), true);
+        second = await holdSortResponse(page, path, "GET");
+        patch.release();
+      }
+      assert.equal(await second.captured, 200);
+      first.release();
+      await aborted;
+      assert.equal((await ctx.detail(id)).workStatus, "in_progress");
+      await waitForSort(page, "newest_first", true);
+      assert.equal(await card.isDisabled(), true, "一覧更新前にカードを開ける");
+      assert.equal(await todo.locator("article").filter({ has: button(page, title) }).getAttribute("draggable"), "false");
+      assert.deepEqual(moves, ["todo"]);
+      second.release(retry ? 503 : 200);
+      if (retry) {
+        const again = button(page, "再試行");
+        await again.waitFor();
+        assert.equal(await card.isVisible(), false);
+        assert.match(await page.locator("main:visible h1").innerText(), /保存しました/);
+        await again.click();
+      }
+      await waitForSort(page, "oldest_first");
+      const moved = button(doing, title);
+      await moved.waitFor();
+      assert.equal(await moved.getAttribute("data-ticket-id"), id);
+      assert.equal(await moved.isEnabled(), true);
+      assert.deepEqual({ writes, reads, moves }, { writes: 1, reads: retry ? 3 : 2, moves: ["todo"] });
+      await dragBoardCard(page, id, done);
+      await button(done, title).waitFor();
+      assert.deepEqual(moves, ["todo", "in_progress"]);
+      assert.equal((await ctx.detail(id)).workStatus, "done");
+    } finally {
+      patch.release();
+      first.release();
+      second?.release();
+    }
+  });
+}
+
+for (const [first, change] of [
+  ["復帰", "別の順"], ["復帰", "同じ値に戻す"], ["復帰", "変更なし"],
+  ["保存", "別の順"], ["保存", "同じ値に戻す"],
+]) {
+  scenario("カードの並び順・再確認・詳細だけ503・" + first + "が先・" + change, async ctx => {
+    const { page, dialog } = ctx;
+    const { path, write } = await prepareSort(ctx);
+    const row = await recoveryItem(ctx, "board");
+    const patch = await holdSortResponse(page, path, "PATCH");
+    const changed = change !== "変更なし";
+    let writes = 0, reads = 0, details = 0;
+    page.on("request", r => {
+      if (r.method() === "PATCH") writes++;
+      if (r.url() === path && r.method() === "GET") reads++;
+      if (r.url() === row.detail && r.method() === "GET") details++;
+    });
+    try {
+      await sortField(page).selectOption("oldest_first");
+      assert.equal(await patch.captured, 204);
+      await row.card.click();
+      await button(dialog, "編集").click();
+      const field = dialog.locator("input[name=title]");
+      const draft = "再確認中の下書き";
+      await field.fill(draft);
+      await selectDraft(field);
+      if (changed) assert.equal((await write("due_soonest", "oldest_first")).status(), 204);
+      const received = page.waitForEvent("requestfinished", r => r.url() === path && r.method() === "PATCH");
+      const board = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+      const failed = page.waitForResponse(r => r.url() === row.detail && r.status() === 503);
+      await page.route(row.detail, route => route.fulfill({ status: 503 }), { times: 1 });
+      if (first === "復帰") await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      else patch.release();
+      assert.equal((await (await board).json()).sortOrder, changed ? "due_soonest" : "oldest_first");
+      await failed;
+      const retry = button(page, "再試行");
+      await retry.waitFor();
+      assert.equal(await dialog.count(), 0);
+      if (first === "復帰") patch.release();
+      await received;
+      // 応答後のエラー表示と手動再試行後の案内をそれぞれ検証する。
+      const heading = page.locator("main:visible h1");
+      if (!changed) await heading.filter({ hasText: "保存しました" }).waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const message = await heading.innerText();
+      if (change === "同じ値に戻す") assert.equal((await write("oldest_first", "due_soonest")).status(), 204);
+      const latest = page.waitForResponse(r => r.url() === path && r.request().method() === "GET");
+      await retry.click();
+      const result = await (await latest).json();
+      assert.equal(result.sortOrder, change === "別の順" ? "due_soonest" : "oldest_first");
+      await waitForSort(page, result.sortOrder);
+      await dialog.waitFor();
+      await checkDraft(field, draft);
+      const ids = await page.locator('main:visible [data-ticket-id]').evaluateAll(els => els.map(el => el.dataset.ticketId));
+      assert.deepEqual(ids, result.columns.flatMap(c => c.tickets.map(t => t.id)));
+      assert.deepEqual({ writes, reads, details }, { writes: 1, reads: 2, details: 3 });
+      assert.equal((await ctx.detail(row.id)).title, row.title);
+      assert.deepEqual({ failed: message.includes("保存しました"), success: await sortSaved(page).isVisible() },
+        { failed: !changed, success: !changed });
+    } finally { patch.release(); }
+  });
+}
+
+// 確定後に応答を失ったときも、未確定の503でも、再送せず新しい一覧で確認する。
+for (const [view, mode] of [
+  ["通常", "応答喪失"], ["担当者別", "応答喪失"], ["通常", "保存前の503"],
+  ["担当者別", "一覧の再試行"], ["通常", "並び順の取得中"], ["通常", "復帰が引き継ぐ"],
+]) {
+  scenario("ドラッグの結果確認・" + view + "・" + mode, async ctx => {
+    const { page } = ctx;
+    const { path, expectedViewerEmployeeId } = await prepareSort(ctx);
+    const title = "移動結果の確認" + crypto.randomUUID();
+    const id = await ctx.create(title, { assigneeEmployeeId: expectedViewerEmployeeId });
+    const statusPath = ctx.root + "/tickets/" + id + "/status";
+    const saved = mode !== "保存前の503";
+    const sorting = mode === "並び順の取得中";
+    const retry = mode === "一覧の再試行";
+    const focus = mode === "復帰が引き継ぐ";
+    await page.reload();
+    await waitForSort(page, "newest_first");
+    if (view === "担当者別") await button(page, view).click();
+    await button(page, "自分の担当").click();
+    const root = view === "担当者別" ? page.locator('section[aria-label="自分"]') : page;
+    const column = label => root.locator(`section[aria-label="${label}"]`);
+    const old = button(column("未着手"), title);
+    const moves = [];
+    let reads = 0, sorts = 0, documents = 0, serverStatus;
+    const interrupted = Promise.withResolvers();
+    page.on("requestfailed", r => {
+      if (r.url() === path && r.method() === "GET") interrupted.resolve();
+    });
+    page.on("request", r => {
+      if (r.resourceType() === "document") documents++;
+      if (r.url() === path && r.method() === "GET") reads++;
+      if (r.url() === path && r.method() === "PATCH") sorts++;
+      if (r.url() === statusPath && r.method() === "PATCH") moves.push(r.postDataJSON());
+    });
+    await page.route(statusPath, async route => {
+      if (!saved) return route.fulfill({ status: 503 });
+      const response = await route.fetch();
+      serverStatus = response.status();
+      await route.abort("failed");
+    }, { times: 1 });
+    let previous, check, recovery;
+    try {
+      if (sorting) {
+        previous = await holdSortResponse(page, path, "GET");
+        await sortField(page).selectOption("oldest_first");
+        assert.equal(await previous.captured, 200);
+      }
+      check = await holdSortResponse(page, path, "GET");
+      const ended = page.waitForEvent(saved ? "requestfailed" : "requestfinished",
+        r => r.url() === statusPath && r.method() === "PATCH");
+      await dragBoardCard(page, id, column("作業中"));
+      await ended;
+      if (saved) assert.equal(serverStatus, 200);
+      const alert = page.getByRole("alert").filter({ hasText: "保存結果" });
+      await alert.waitFor();
+      assert.equal(await old.isDisabled(), true, "移動結果の確認前に詳細が開ける");
+      assert.equal(await check.captured, 200);
+      if (previous) {
+        previous.release();
+        await interrupted.promise;
+      }
+      assert.equal(await old.isDisabled(), true);
+      const article = page.getByRole("article").filter({ has: page.locator(`[data-ticket-id="${id}"]`) });
+      assert.equal(await article.getAttribute("draggable"), "false");
+      assert.equal(await sortField(page).isDisabled(), true);
+      assert.equal(moves.length, 1);
+      if (focus || retry) {
+        recovery = await holdSortResponse(page, path, "GET");
+        if (focus) {
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          assert.equal(await recovery.captured, 200);
+          check.release();
+          await interrupted.promise;
+        } else {
+          check.release(503);
+          const again = button(page, "再試行");
+          await again.waitFor();
+          assert.doesNotMatch(await page.locator("main:visible").innerText(), /保存しました/);
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          assert.equal(reads, 1);
+          await again.click();
+          assert.equal(await recovery.captured, 200);
+        }
+        assert.equal(await old.isVisible(), false);
+        recovery.release();
+      } else {
+        check.release();
+      }
+      await waitForSort(page, sorting ? "oldest_first" : "newest_first");
+      const current = button(column(saved ? "作業中" : "未着手"), title);
+      await current.waitFor();
+      assert.equal(await current.getAttribute("data-ticket-id"), id);
+      assert.equal(await current.isEnabled(), true);
+      assert.equal(await article.getAttribute("draggable"), "true");
+      assert.equal(await button(page, "自分の担当").getAttribute("aria-pressed"), "true");
+      assert.equal(await alert.isVisible(), true);
+      assert.doesNotMatch(await alert.innerText(), /再読み込みしてください/);
+      const expected = saved ? "in_progress" : "todo";
+      const detail = await ctx.detail(id);
+      assert.equal(detail.workStatus, expected);
+      assert.equal(detail.assigneeEmployeeId, expectedViewerEmployeeId);
+      assert.equal(detail.events.filter(e => e.eventType === "status_changed").length, saved ? 1 : 0);
+      assert.deepEqual({ moves: moves.length, reads, sorts, documents }, {
+        moves: 1, reads: sorting || retry || focus ? 2 : 1, sorts: sorting ? 1 : 0, documents: 0,
+      });
+      // 操作再開後に初めて本人が行う次の移動は、確認した列・担当者を比較元にする。
+      const next = page.waitForResponse(r => r.url() === statusPath && r.request().method() === "PATCH");
+      await dragBoardCard(page, id, column("完了"));
+      assert.equal((await next).status(), 200);
+      await button(column("完了"), title).waitFor();
+      assert.deepEqual(moves.map(m => m.expectedWorkStatus), ["todo", expected]);
+      assert.equal(moves[1].expectedAssigneeEmployeeId, expectedViewerEmployeeId);
+    } finally {
+      previous?.release();
+      check?.release();
+      recovery?.release();
+    }
+  });
+}

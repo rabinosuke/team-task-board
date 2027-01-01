@@ -1,4 +1,5 @@
 import { isUuid } from "@team-task-board/validation";
+import { isBoardSortOrder, type BoardSortOrder } from "./board-sort";
 import { readTeam, type TeamSummary } from "./teams";
 import {
   WORK_STATUSES, isAssigneeOption, isTicketBase,
@@ -10,6 +11,7 @@ export {
   WORK_STATUSES, WORK_STATUS_LABELS, isWorkStatus, isAssigneeOption,
   type WorkStatus, type BoardTicket, type TicketPermissions, type AssigneeOption,
 } from "./ticket-base";
+export * from "./board-sort";
 export * from "./ticket-lists";
 export * from "./ticket-detail";
 export { contentBytes, MAX_CONTENT_BYTES, CONTENT_LIMIT_ERROR, checkTicketContent, isTicketEdit, EDIT_FIELDS, type EditField, type TicketContent, type TicketEdit } from "./ticket-content";
@@ -85,6 +87,7 @@ function isBoardTeam(team: TeamSummary): team is BoardTeam {
 }
 // ボードAPIから受け取るデータの型。
 export type BoardResponse = {
+  sortOrder: BoardSortOrder;
 
   // チーム情報、ログイン中の社員の起票権限、担当者候補。
   team: BoardTeam;
@@ -139,6 +142,7 @@ export function readBoard(body: unknown): BoardResponse {
   if (
     !body ||
     typeof body !== "object" ||
+    !("sortOrder" in body) || !isBoardSortOrder(body.sortOrder) ||
     !("columns" in body) ||
     !Array.isArray(body.columns) ||
     !body.columns.every(isBoardColumn) ||
@@ -161,6 +165,7 @@ export function readBoard(body: unknown): BoardResponse {
 
   return {
     team,
+    sortOrder: body.sortOrder,
     columns: body.columns,
   };
 }

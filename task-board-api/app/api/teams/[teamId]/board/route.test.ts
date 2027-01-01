@@ -3,7 +3,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getTicketPermissions } from "../../../../../teams/get-ticket-permissions";
 import { findTeamForEmployee } from "../../../../../teams/list-teams-for-employee";
 import { listTicketsForBoard } from "../../../../../tickets/list-tickets-for-board";
-import { GET } from "./route";
+import { getBoardSortOrder, saveBoardSortOrder } from "../../../../../teams/board-preferences";
+import { GET, PATCH } from "./route";
+
+vi.mock("../../../../../teams/board-preferences", () => ({
+  getBoardSortOrder: vi.fn(),
+  saveBoardSortOrder: vi.fn(),
+}));
 
 // 同じ読み取り接続を所属・権限・チケットに渡すことを検査する。
 const snapshot = vi.hoisted(() => ({ select: vi.fn() }));
@@ -64,6 +70,7 @@ beforeEach(() => {
   // 起票権限を返す。
   vi.mocked(getTicketPermissions).mockResolvedValue(ticketPermissions);
 
+  vi.mocked(getBoardSortOrder).mockResolvedValue("newest_first");
   // チケットは初期状態で0件。
   vi.mocked(listTicketsForBoard).mockResolvedValue([]);
 });
@@ -83,6 +90,11 @@ async function openBoard(teamId: string = team.teamId, cookie = "task_board_empl
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   return response;
 }
+
+test("初回の空のボードでも適用した並び順を返す", async () => {
+  const response = await openBoard();
+  expect((await response.json()).sortOrder).toBe("newest_first");
+});
 
 test("CookieなしならチームIDの形式より先に401を返す", async () => {
   const response = await openBoard("invalid", "other=abc");
@@ -137,11 +149,13 @@ test("社員用Cookieだけを転送し、所属確認済みのチームとカ�
   );
   expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
   expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
-  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
+  expect(getBoardSortOrder).toHaveBeenCalledWith(snapshot, team.teamId, viewer.employeeId);
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot, "newest_first");
   expect(response.status).toBe(200);
   expect(listTicketsForBoard).toHaveBeenCalledTimes(1);
   expect(await response.json()).toEqual({
     team: { ...team, viewerEmployeeId: viewer.employeeId, ticketPermissions, assigneeOptions: [] },
+    sortOrder: "newest_first",
     columns: [
       { workStatus: "todo", label: "未着手", tickets: [] },
       { workStatus: "in_progress", label: "作業中", tickets: [ticket] },
@@ -155,6 +169,7 @@ test("カードも担当者候補も0件でも、本人の社員IDと空の3列�
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     team: { ...team, viewerEmployeeId: viewer.employeeId, ticketPermissions, assigneeOptions: [] },
+    sortOrder: "newest_first",
     columns: [
       { workStatus: "todo", label: "未着手", tickets: [] },
       { workStatus: "in_progress", label: "作業中", tickets: [] },
@@ -202,7 +217,8 @@ test("URLの大文字UUIDは所属確認で取得したチームのIDに揃え�
   expect(response.status).toBe(200);
   expect(findTeamForEmployee).toHaveBeenCalledWith(viewer, team.teamId.toUpperCase(), snapshot);
   expect(getTicketPermissions).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
-  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot);
+  expect(getBoardSortOrder).toHaveBeenCalledWith(snapshot, team.teamId, viewer.employeeId);
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot, "newest_first");
 });
 
 // 最初の所属確認の後、権限を調べる時点でチームを外れていた場合。
@@ -233,3 +249,59 @@ test.each(["request", "forbidden"] as const)(
     });
   },
 );
+
+test("設定と同じ順でチケットを読み、空のボードにも設定を返す", async () => {
+  vi.mocked(getBoardSortOrder).mockResolvedValue("due_soonest");
+  expect((await (await openBoard()).json()).sortOrder).toBe("due_soonest");
+  expect(listTicketsForBoard).toHaveBeenCalledWith(viewer, team.teamId, snapshot, "due_soonest");
+});
+
+const input = {
+  expectedViewerEmployeeId: viewer.employeeId, expectedSortOrder: "newest_first", sortOrder: "oldest_first",
+};
+
+async function update(body: unknown, site = "same-origin", cookie = "task_board_employee_session=test",
+  contentType = "application/json; charset=utf-8") {
+  const request = new NextRequest("http://board/api/teams/" + team.teamId + "/board", {
+    method: "PATCH", headers: { Cookie: cookie, "Sec-Fetch-Site": site, "Content-Type": contentType },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+  const response = await PATCH(request, { params: Promise.resolve({ teamId: team.teamId }) });
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  return response;
+}
+
+test.each([["saved", 204], ["missing", 404], ["conflict", 409], ["viewer-changed", 403]] as const)(
+  "一般メンバーの並び順変更 %s は %i を返す", async (result, status) => {
+    vi.mocked(saveBoardSortOrder).mockResolvedValue(result);
+    expect((await update(input)).status).toBe(status);
+    expect(saveBoardSortOrder).toHaveBeenCalledWith(viewer, team.teamId, input);
+  },
+);
+
+test("並び順の保存前に本人・所属と送信元を確認する", async () => {
+  expect((await update(input, "same-origin", "")).status).toBe(401);
+  expect((await update(input, "cross-site")).status).toBe(403);
+  sessionApi.mockResolvedValue(Response.json({ viewer }));
+  vi.mocked(findTeamForEmployee).mockResolvedValue(null);
+  expect((await update(input)).status).toBe(404);
+  expect(saveBoardSortOrder).not.toHaveBeenCalled();
+});
+
+test("不正な区分、比較元の欠落、余分な項目、壊れたJSONは保存しない", async () => {
+  for (const body of [null, "{", {}, { ...input, sortOrder: "manual" }, { ...input, sortOrder: null },
+    { ...input, expectedSortOrder: undefined }, { ...input, expectedSortOrder: "old" },
+    { ...input, expectedViewerEmployeeId: "abc" }, { ...input, employeeId: viewer.employeeId }]) {
+    sessionApi.mockResolvedValue(Response.json({ viewer }));
+    expect((await update(body)).status).toBe(400);
+  }
+  sessionApi.mockResolvedValue(Response.json({ viewer }));
+  expect((await update(input, "same-origin", "task_board_employee_session=test", "text/plain")).status).toBe(400);
+  expect(saveBoardSortOrder).not.toHaveBeenCalled();
+});
+
+test("並び順の保存中にDB障害が起きたら503を返す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(saveBoardSortOrder).mockRejectedValue(new Error("DB unavailable"));
+  expect((await update(input)).status).toBe(503);
+});

@@ -289,6 +289,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
           'admin_events',
           'team_creation_grants',
           'team_creation_ops',
+          'board_preferences',
           'team_member_permissions',
           'tickets',
           'ticket_events',
@@ -299,6 +300,23 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
 
     // 読み取れるテーブルが0件であることを確認する。
     expect(result.rows).toEqual([]);
+  });
+
+  test("並び順はボードAPIだけが読み書きし、所属のキーや他の列は更新できない", async () => {
+    const result = await getDb().$client.query(`
+      SELECT role, action, array_agg(attname::text ORDER BY attname) AS cols
+      FROM pg_attribute
+      CROSS JOIN unnest(ARRAY['test_app', 'task_board_api']) AS role
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS action
+      WHERE attrelid = 'public.board_preferences'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege(role, attrelid, attnum, action)
+      GROUP BY role, action ORDER BY role, action
+    `);
+    expect(result.rows).toEqual([
+      { role: "task_board_api", action: "INSERT", cols: ["employee_id", "sort_order", "team_id", "updated_at"] },
+      { role: "task_board_api", action: "SELECT", cols: ["employee_id", "sort_order", "team_id"] },
+      { role: "task_board_api", action: "UPDATE", cols: ["sort_order", "updated_at"] },
+    ]);
   });
 
   test("利用開始のビューは社員ID・会社IDと判定結果しか公開しない", async () => {

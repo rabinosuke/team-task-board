@@ -1,6 +1,6 @@
 import { readTeams } from "@team-task-board/board-contracts/teams";
 import { readRequests } from "@team-task-board/board-contracts/requests";
-import { readArchivedTickets, readBoard, readCompletedTickets } from "@team-task-board/board-contracts/tickets";
+import { readArchivedTickets, readBoard, readCompletedTickets, type BoardSortChange } from "@team-task-board/board-contracts/tickets";
 
 function readTeamResponse(path: string, signal: AbortSignal) {
   return fetch(path, {
@@ -30,6 +30,19 @@ async function fetchTeamView<T extends { team: { teamId: string } }>(
 
 export function fetchBoard(teamId: string, signal: AbortSignal) {
   return fetchTeamView(teamId, "board", signal, readBoard);
+}
+
+// 更新結果はHTTPステータスで受け取る。カードと選択欄には次のGETで確認した値を使う。
+export async function saveBoardSort(teamId: string, change: BoardSortChange, signal: AbortSignal) {
+  try {
+    const response = await fetch(`/api/teams/${encodeURIComponent(teamId)}/board`, {
+      method: "PATCH", redirect: "error", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change), signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    });
+    return response.status;
+  } catch {
+    return null;
+  }
 }
 
 export type ListSource = "completed" | "archived" | "requests";

@@ -1,5 +1,6 @@
 // DrizzleでSQLの検索条件や並び順を指定するための関数。
 import {
+  asc,
   and,     // 複数の条件をすべて満たす（AND）
   desc,    // 降順に並べる。作成日時の新しい順に使用する
   gt,      // 指定した値より大きい（>）
@@ -24,13 +25,21 @@ import { ticketAttachments } from "../db/schema/ticket-creation";
 
 // チーム検索と共通の型を使い、会社IDと社員IDをセットで受け取る。
 import type { EmployeeIdentity } from "@team-task-board/contracts/auth";
-import type { BoardTicket } from "@team-task-board/board-contracts/tickets";
+import { DEFAULT_BOARD_SORT, type BoardSortOrder, type BoardTicket } from "@team-task-board/board-contracts/tickets";
+
+// 同時刻・同一期限でも再取得のたびに順序が変わらないよう、最後はチーム内の番号で比較する。
+function orderCards(order: BoardSortOrder) {
+  if (order === "oldest_first") return [asc(tickets.createdAt), asc(tickets.ticketNo)];
+  const newest = [desc(tickets.createdAt), desc(tickets.ticketNo)];
+  return order === "due_soonest" ? [sql`${tickets.dueOn} asc nulls last`, ...newest] : newest;
+}
 
 // ログイン社員が現在所属するチームの、ボードに表示するチケットを取得する。
 export async function listTicketsForBoard(
   employee: EmployeeIdentity, // ログイン社員の会社IDと社員ID
   teamId: string,            // 画面で選択したチームID
   db: Pick<ReturnType<typeof getDb>, "select"> = getDb(),
+  sortOrder: BoardSortOrder = DEFAULT_BOARD_SORT,
 ): Promise<BoardTicket[]> {
   const conditions = ticketQueryConditions(employee, teamId);
 
@@ -77,14 +86,7 @@ export async function listTicketsForBoard(
       ),
     )
 
-    // ORDER BY：並び順を指定する。
-    .orderBy(
-      // 作成日時が新しい順。
-      desc(tickets.createdAt),
-
-      // 作成日時が同じ場合はチケット番号が大きい順。
-      desc(tickets.ticketNo),
-    );
+    .orderBy(...orderCards(sortOrder));
 
   // SQLを実行して、検索結果が返ってくるまで待つ。
   const rows = await ticketQuery;

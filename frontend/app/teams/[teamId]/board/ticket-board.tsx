@@ -8,6 +8,7 @@ import { TeamRoleBadge } from "@/app/team-role";
 import { filterColumns, groupByAssignee, type AssigneeFilter } from "./board-view";
 import { statusColors } from "./ticket-status";
 import { useTicketDrag } from "./use-ticket-drag";
+import BoardSort from "./board-sort";
 import TicketCard from "./ticket-card";
 import TicketDetailPanel from "./ticket-detail-panel";
 import TicketForm from "./ticket-form";
@@ -76,7 +77,7 @@ function ColumnHeading({ column, showUnassigned }: { column: BoardColumn; showUn
 // どちらの表示でも同じカードを使い、担当者別では行ごとに3列をそろえる。
 const rowGrid = "grid gap-3 md:grid-cols-[8rem_repeat(3,minmax(0,1fr))]";
 
-export default function TicketBoard({ team, columns }: BoardResponse) {
+export default function TicketBoard({ team, columns, sortOrder }: BoardResponse) {
   const { viewerEmployeeId, ticketPermissions } = team;
   const [filter, setFilter] = useState<AssigneeFilter>("all");
   const [view, setView] = useState<"normal" | "assignee">("normal");
@@ -202,6 +203,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
       <div className="my-6 flex flex-wrap items-center justify-between gap-3">
         <Choices label="絞り込み" options={filters} value={filter} onChange={setFilter} />
         <Choices label="表示方法" options={views} value={view} onChange={setView} />
+        <BoardSort teamId={team.teamId} viewerEmployeeId={viewerEmployeeId} sortOrder={sortOrder} disabled={drag.busy} />
       </div>
 
       <p role="status" className={total ? "sr-only" : "mb-5 text-sm text-slate-600 dark:text-slate-300"}>

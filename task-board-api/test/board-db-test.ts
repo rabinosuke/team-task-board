@@ -9,6 +9,7 @@ import { closeDb } from "@team-task-board/db-client";
 import { openTestSetupDb } from "@team-task-board/db-client/testing";
 import { companies, employees, operators } from "../../platform-api/db/schema/accounts";
 import { teams, teamMemberships, teamCreationGrants, teamCreationOps } from "../db/schema/teams";
+import { boardPreferences } from "../db/schema/board-preferences";
 import { tickets } from "../db/schema/tickets";
 import {
   ticketAttachments,
@@ -92,6 +93,7 @@ const boardTest = test
         await tx.delete(adminEvents).where(eq(adminEvents.companyId, companyId));
         // 所属を削除する前に個別権限を削除する。
         await tx.delete(teamMemberPermissions).where(inArray(teamMemberPermissions.teamId, teamIds));
+        await tx.delete(boardPreferences).where(inArray(boardPreferences.teamId, teamIds));
         await tx.delete(teamMemberships).where(eq(teamMemberships.companyId, companyId));
         await tx.delete(teamCreationOps).where(eq(teamCreationOps.companyId, companyId));
         await tx.delete(teams).where(eq(teams.companyId, companyId));

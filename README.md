@@ -64,6 +64,14 @@ docker compose up -d
 
 ボードの「起票申請」から自分の申請を確認できます。承認権限者には「承認待ち」と「申請履歴」も表示されます。ほかの人の操作を確認するときは「一覧を更新」を押してください。新しい申請には「新規起票（承認が必要）」を使います。
 
+### カードの並び順
+
+既存の開発環境では `docker compose run --rm migrate` で [0028](platform-api/drizzle/0028_board_preferences.sql) まで適用し、ボードAPI、フロントの順で更新します。既存の社員やチケットの移行作業は不要です。
+
+1. チーム一覧からボードを開き、上部の「並び順」で「作成日時の新しい順」「作成日時の古い順」「期限の早い順」を選びます。選択すると自動保存されます。期限なしは「期限の早い順」の末尾に並びます。
+2. 「担当者別」や「未割当」に切り替え、各枠の順序を確認します。再読み込みすると表示方法・絞り込みは「通常」「すべて」に戻り、並び順は残ります。同じ人の別チーム、同じチームの別の人には影響しません。
+3. 起票などと重なったときも、最新のカードと並び順が表示されるまで次の並び順は選べません。ドラッグの保存結果が分からない場合も、ボードを自動で読み直します。カードの操作が戻ったら、移動先の列を確認してください。別の画面で先に変更された場合や結果が不明な場合は、再取得した設定を確認してください。取得失敗時の「再試行」は保存を繰り返しません。[動作と確認項目](docs/board-sort.md)に詳細があります。
+
 ### 社員管理とチーム作成権限
 
 [0023](platform-api/drizzle/0023_register_employee.sql) まで適用し、両APIとNginxの[転送設定](docker/nginx/default.conf)を反映してからフロントを更新します。起動中の開発環境では `docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload` で設定を確認して反映できます。
@@ -72,7 +80,7 @@ docker compose up -d
 
 ### チーム作成
 
-既存の開発環境では `docker compose run --rm migrate` で [0027](platform-api/drizzle/0027_create_team.sql) まで反映し、共通パッケージ・ボードAPI・フロントを更新します。既存のチームや設定の変更はありません。
+チーム作成には [0027](platform-api/drizzle/0027_create_team.sql) までの移行が必要です。[並び順](#カードの並び順)も含めてDB移行を済ませ、共通パッケージ・ボードAPI・フロントを更新します。既存のチームや設定の変更はありません。
 
 1. チーム作成権限を付与された社員で[ログイン](http://localhost:3000/login)し、[チーム一覧](http://localhost:3000/)から[チームを作成](http://localhost:3000/teams/new)を開きます。未所属でも作成できます。
 2. チーム名を入力して「作成する」を押します。新しいボードが開き、自分がリーダーになっていることを確認します。「チーム設定」からルールの変更やメンバーの追加ができます。
@@ -229,6 +237,10 @@ NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browse
 ```
 
 共通の型と入力検査は `docker compose exec -T -w /workspace/packages/contracts frontend pnpm run test` で確認します。Vitestの後にNode.jsで招待・再設定・社員登録・サーバー向けの公開名を直接読み込みます。
+
+[並び順の確認表](docs/board-sort.md#実装前の確認表)と[別操作が重なる場合](docs/board-sort.md#並び順の保存と他の操作が重なる場合)に対応する26件は `bash docker/browser/check.sh --test-name-pattern='^カードの並び順・'` で実行できます。[ドラッグと詳細の取得失敗](docs/board-sort.md#ドラッグとの重複と詳細の取得失敗)の8件に絞るときは、条件を `'^カードの並び順・再確認・'` に変更します。
+
+[移動の保存結果が不明な場合](docs/board-sort.md#ドラッグの保存結果が不明な場合)の6件は `bash docker/browser/check.sh --test-name-pattern='^ドラッグの結果確認・'` で実行できます。
 
 [チーム名と結果確認の単体テスト](frontend/test/team-list.test.mjs)は[規約の一括検査](docs/coding-standards.md#7-完了前の確認)に含まれます。単独で実行する場合は `docker compose exec -T frontend node --test test/team-list.test.mjs` を使います。[チーム作成](docs/team-creation.md)と付与・解除の入口をまとめて確認する場合は `bash docker/browser/check.sh --test-name-pattern='^チーム作成|^社員管理で同名の社員|^チーム一覧の表示中に他タブ|^社員管理の再取得後に検索位置'` を使います。
 

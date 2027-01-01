@@ -15,7 +15,7 @@ export default function BoardScreen({ teamId }: { teamId: string }) {
         <main className="mx-auto w-full max-w-6xl px-5 py-8">
           <Link href="/" className="text-sm underline underline-offset-4">チーム一覧に戻る</Link>
           {/* 同じ本人が再確認したときだけ、下書き・選択・絞り込みを保つ。 */}
-          <TicketBoard key={board.team.viewerEmployeeId} team={board.team} columns={board.columns} />
+          <TicketBoard key={board.team.viewerEmployeeId} {...board} />
         </main>
       )}
     </VerifiedTeamScreen>

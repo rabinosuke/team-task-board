@@ -84,10 +84,11 @@ test("本人の社員IDがない応答やUUIDでない応答を拒否する", ()
     assigneeOptions: [],
   };
 
-  expect(() => readBoard({ team: withoutViewer, columns })).toThrow("社員ID");
+  expect(() => readBoard({ sortOrder: "newest_first", team: withoutViewer, columns })).toThrow("社員ID");
   for (const invalidId of [null, "invalid", 123]) {
     expect(() => readBoard({
       team: { ...boardTeam, viewerEmployeeId: invalidId },
+      sortOrder: "newest_first",
       columns,
     })).toThrow("社員ID");
   }
@@ -99,6 +100,7 @@ test("ボードの応答に起票権限がなければエラーになる", () =>
 
   expect(() => readBoard({
     team: { ...team, viewerEmployeeId, assigneeOptions: [] },
+    sortOrder: "newest_first",
     columns,
   })).toThrow("起票権限");
 });
@@ -114,6 +116,7 @@ const candidate = { employeeId: randomUUID(), fullName: "テスト社員" };
 test("直接起票と割り振りができる場合は担当者候補を受け取れる", () => {
   const board = readBoard({
     team: { ...assignableTeam, assigneeOptions: [candidate] },
+    sortOrder: "newest_first",
     columns: buildBoardColumns([]),
   });
 
@@ -123,9 +126,10 @@ test("直接起票と割り振りができる場合は担当者候補を受け�
 
 test("担当者候補がない応答や配列以外の値を拒否する", () => {
   const columns = buildBoardColumns([]);
-  expect(() => readBoard({ team: assignableTeam, columns })).toThrow("担当者候補");
+  expect(() => readBoard({ sortOrder: "newest_first", team: assignableTeam, columns })).toThrow("担当者候補");
   expect(() => readBoard({
     team: { ...assignableTeam, assigneeOptions: candidate },
+    sortOrder: "newest_first",
     columns,
   })).toThrow("担当者候補");
 });
@@ -137,6 +141,7 @@ test("2人目の社員IDや氏名の形式が不正でも拒否する", () => {
   ]) {
     expect(() => readBoard({
       team: { ...assignableTeam, assigneeOptions: [candidate, invalid] },
+      sortOrder: "newest_first",
       columns: buildBoardColumns([]),
     })).toThrow("担当者候補");
   }
@@ -145,6 +150,7 @@ test("2人目の社員IDや氏名の形式が不正でも拒否する", () => {
 test("割り振り権限がないのに候補が入っている応答を拒否する", () => {
   expect(() => readBoard({
     team: { ...boardTeam, assigneeOptions: [candidate] },
+    sortOrder: "newest_first",
     columns: buildBoardColumns([]),
   })).toThrow("担当者候補");
 });
@@ -158,9 +164,11 @@ test("列の表示順を決めるのはボードAPI。応答の読み取りで�
   // APIから受け取った列の順番を維持できるか確認する。
   expect(readBoard({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns,
   })).toEqual({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns,
   });
 
@@ -173,12 +181,14 @@ test("列の表示順を決めるのはボードAPI。応答の読み取りで�
   // 列が不足している場合。
   expect(() => readBoard({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns: columns.slice(1),
   })).toThrow();
 
   // 同じ列が重複している場合。
   expect(() => readBoard({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns: [columns[0], columns[0], columns[2]],
   })).toThrow();
 });
@@ -204,9 +214,11 @@ test("担当者が未割当でも受け取れる。列違いや不正なカー�
   // 正常なデータを受け取れることを確認する。
   expect(readBoard({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns,
   })).toEqual({
     team: boardTeam,
+    sortOrder: "newest_first",
     columns,
   });
 
@@ -230,6 +242,7 @@ test("担当者が未割当でも受け取れる。列違いや不正なカー�
     // 不正なチケットが含まれていればエラーになる。
     expect(() => readBoard({
       team: boardTeam,
+      sortOrder: "newest_first",
       columns: [invalid, ...columns.slice(1)],
     })).toThrow();
   }
@@ -453,6 +466,17 @@ test("同じ列・別の列の重複IDを拒否する", () => {
   };
   for (const workStatus of ["todo", "done"] as const) {
     const columns = buildBoardColumns([ticket, { ...ticket, workStatus }]);
-    expect(() => readBoard({ team: boardTeam, columns })).toThrow("重複");
+    expect(() => readBoard({ sortOrder: "newest_first", team: boardTeam, columns })).toThrow("重複");
+  }
+});
+
+test("並び順を省略したボードや未知の並び順は表示しない", () => {
+  const board = { team: boardTeam, columns: buildBoardColumns([]) };
+  expect(() => readBoard(board)).toThrow();
+  for (const sortOrder of [null, "newest", "DUE_SOONEST", ["oldest_first"], 1]) {
+    expect(() => readBoard({ ...board, sortOrder })).toThrow();
+  }
+  for (const sortOrder of ["newest_first", "oldest_first", "due_soonest"]) {
+    expect(readBoard({ ...board, sortOrder }).sortOrder).toBe(sortOrder);
   }
 });

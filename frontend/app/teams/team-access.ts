@@ -1,10 +1,24 @@
 import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 
+import type { TeamListResponse } from "@team-task-board/board-contracts/teams";
+import type { RequestsResponse } from "@team-task-board/board-contracts/requests";
+import type { ArchivedTicketsResponse, BoardResponse, CompletedTicketsResponse } from "@team-task-board/board-contracts/tickets";
+
 export const previousActionEnded = "ログイン状態の再確認に伴い、前の操作を終了しました。";
+
+export type ListData = TeamListResponse | BoardResponse | CompletedTicketsResponse | ArchivedTicketsResponse | RequestsResponse;
+
+// 他の操作で一覧を取り直した場合も、採用した応答で選択と案内を確定する。
+export type ListChange = {
+  matchesSaved?: (data: ListData) => boolean;
+  applied: (matches: boolean) => void;
+};
 
 export type CheckDetail = (signal: AbortSignal) => Promise<"expired" | void>;
 export type TeamAccess = {
-  reload: (reason?: "saved" | "update", current?: () => boolean) => Promise<void>;
+  // 一覧を持つ画面だけが、詳細の再確認に先立って読取結果を通知する。
+  observeList?: (receive: (data: ListData) => void) => () => void;
+  reload: (reason?: "saved" | "update" | "verify", current?: () => boolean, change?: ListChange) => Promise<void>;
   checkpoint: () => () => boolean;
   register: (check: CheckDetail) => () => void;
 };
@@ -34,6 +48,9 @@ export function useTeamChecks() {
       return () => {
         if (detail.current === check) detail.current = null;
       };
+    },
+    hasOpenDetail() {
+      return detail.current !== null;
     },
     recheck(signal: AbortSignal) {
       return detail.current?.(signal);
