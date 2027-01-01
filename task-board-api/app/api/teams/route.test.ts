@@ -13,6 +13,11 @@ vi.mock("../../../teams/list-teams-for-employee", () => ({
   findTeamForEmployee: vi.fn(),
 }));
 
+const snapshot = {};
+vi.mock("@team-task-board/db-client", () => ({
+  getDb: () => ({ transaction: (run: (tx: object) => unknown) => run(snapshot) }),
+}));
+
 const employee = {
   companyId: "bb381108-b046-41b2-b94f-417cba912327",
   employeeId: "300bec96-3bd9-4e09-b29b-eeac18cdcdd7",
@@ -63,8 +68,8 @@ test("所属0件でもチーム作成権限を返す", async () => {
     permissions: { isCompanyAdmin: false, canCreateTeam: true },
   });
   expect(getCurrentEmployee).toHaveBeenCalledTimes(1);
-  expect(listTeamsForEmployee).toHaveBeenCalledWith(employee);
-  expect(canCreateTeam).toHaveBeenCalledWith(employee);
+  expect(listTeamsForEmployee).toHaveBeenCalledWith(employee, snapshot);
+  expect(canCreateTeam).toHaveBeenCalledWith(employee, snapshot);
 });
 
 test("会社管理者やチームリーダーでも作成権限を自動付与しない", async () => {

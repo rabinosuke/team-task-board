@@ -8,6 +8,7 @@ import { teamMemberships as memberships, teams } from "../db/schema/teams";
 import { teamMemberPermissions as grants } from "../db/schema/ticket-creation";
 import { tickets } from "../db/schema/tickets";
 import { handoffCondition, readManagedTeam } from "./get-team-members";
+import { insertMembership } from "./insert-membership";
 import { lockTeamRules } from "./lock-team-rules";
 
 export function changeTeamMembership(employee: EmployeeIdentity, teamId: string, input: MembershipChange) {
@@ -51,9 +52,7 @@ export function changeTeamMembership(employee: EmployeeIdentity, teamId: string,
         if (returning) {
           await tx.update(memberships).set({ role: "member", leftAt: null, joinedAt: now }).where(membership);
         } else {
-          // Drizzleの通常のinsertは既定値の日時列まで指定する。登録権限のある4列だけ渡す。
-          await tx.execute(sql`insert into ${memberships} (company_id, team_id, employee_id, role)
-            values (${companyId}, ${teamId}, ${employeeId}, 'member')`);
+          await insertMembership(tx, companyId, teamId, employeeId, "member");
         }
       } else {
         if (!target) return "conflict";

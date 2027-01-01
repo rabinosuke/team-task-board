@@ -6,32 +6,81 @@
 
 社員ログインは共通基盤が担当する。ログイン後はボードAPIが所属チーム一覧を返す。「ボードを開く」を押すと、ボードAPIがセッションを共通基盤に照会し、現在の所属を確認してからチーム名と3列に振り分けたチケットを一緒に返す。セッション切れはログイン画面へ、未所属・他社のチームは「チームが見つかりません」の表示になる。通信に失敗すると「再試行」を表示し、同じ画面の情報を取り直す。
 
-図のチーム作成への遷移は[作成画面](basic-design.md#チーム作成画面)の実装後に利用できる。現在は作成権限のある社員だけに「チームを作成（準備中）」を表示し、押せない状態にする。権限の付与・解除を確認するときにも、作成画面は準備中と案内する。
+[作成画面](team-creation.md)は自社で作成権限を付与された社員がチーム一覧から開く。所属0件でも利用できる。権限を解除した場合は新規作成の入口を隠し、既存のチームへの所属・役割は保つ。
+
+完了済み・アーカイブ・起票申請の各一覧も[ボードと同じ手順](team-settings.md#一覧の再取得と詳細の再確認の合格条件)で再確認する。取得失敗時は操作を隠して再試行を待つ。再確認が終わるまでダイアログを開かず、保持できる入力だけを戻す。
+
+一覧とボードは、移動中に別タブでログインした場合にも[表示前に本人と権限を再確認](team-creation.md#表示前の再確認と連続操作)する。初回送信や再試行の連打によって、結果不明の画面から自動的に再送や一覧確認へ進むことはない。
 
 「通常」と「担当者別」は[同じボードの表示切り替え](basic-design.md#通常表示と担当者別表示)。画面遷移は発生しない。どちらからも同じ詳細パネルと起票フォームを開く。パネルを閉じても表示方法・絞り込み・並び順は変わらない。
 
 ```mermaid
 flowchart TD
-    Login["社員ログイン"] --> Teams["チーム一覧"]
-    Teams -->|ボードを開く| Board["ボード（通常・担当者別）<br/>未着手・作業中・完了"]
+    Login["社員ログイン"] --> EnterTeams["ログイン通知を購読し一覧を取得"]
+    EnterTeams -->|通常・案内なし| Teams["チーム一覧"]
+    Teams -->|ボードを開く| EnterBoard["ログイン通知を購読しボードを取得"]
+    EnterBoard -->|所属あり| Board["ボード（通常・担当者別）<br/>未着手・作業中・完了"]
+    EnterBoard -->|未所属| MissingTeam["チームが見つかりません"]
+    MissingTeam -->|チーム一覧に戻る| EnterTeams
+    Board -->|チーム一覧に戻る| EnterTeams
+    EnterBoard -->|未認証| Login
+    EnterBoard -->|取得失敗| BoardReadError["操作を隠し再試行を待つ"]
+    BoardReadError -->|再試行ボタン・ボードと開いていた詳細のGET| EnterBoard
     Teams -->|作成権限あり| Create["チーム作成"]
-    Create -->|作成完了| Board
+    Create -->|キャンセル・Esc| EnterTeams
+    Create -->|作成完了| VerifyTeam["本人・作成したチームID・所属を照合"]
+    VerifyTeam -->|所属を確認| EnterBoard
+    VerifyTeam -->|取得失敗| RetryTeam["一覧取得のみ再試行"]
+    RetryTeam --> VerifyTeam
+    Create -->|作成結果が不明| CheckTeam["同じ操作で再試行するか一覧を確認"]
+    CheckTeam -->|同じ操作IDで再送| RetryCreate["再送の応答を確認"]
+    RetryCreate -->|確定| VerifyTeam
+    RetryCreate -->|結果不明| CheckTeam
+    RetryCreate -->|401・単独の失効| Login
+    RetryCreate -->|401・本人確認と重なる| ReloadTeam
+    RetryCreate -->|403・初回の結果は未確認| CheckOwner["本人を再確認し再送を終了"]
+    CheckOwner -->|同じ本人| ReviewOnly["一覧で確認のみ"]
+    CheckOwner -->|別社員| ReloadTeam
+    CheckOwner -->|取得失敗・再試行| CheckOwner
+    CheckOwner -->|取得失敗・ログイン交代の通知なし・一覧で確認またはEsc| EnterTeams
+    CheckOwner -->|未認証| Login
+    CheckTeam -->|一覧で確認・Esc| EnterTeams
+    ReviewOnly -->|一覧で確認・Esc| EnterTeams
+    EnterTeams -->|移動先を開く| EnterTeams
+    EnterTeams -->|結果確認・同じ本人・期限内| CompareTeams["同名件数と送信前後の差を案内"]
+    EnterTeams -->|別社員または期限切れ・案内を破棄| Teams
+    EnterTeams -->|未認証| Login
+    EnterTeams -->|取得失敗| ListReadError["操作を隠し再試行を待つ<br/>結果確認の期限は延長しない"]
+    ListReadError -->|再試行ボタン・一覧のGETのみ| EnterTeams
+    CompareTeams --> Teams
+    Create -->|保存中に作成権限を解除| WaitTeam["保存応答を待つ"]
+    WaitTeam -->|作成完了| VerifyTeam
+    WaitTeam -->|結果不明・再送不可| ReviewOnly
+    WaitTeam -->|作成拒否| NoCreation
+    Create -->|本人確認と初回の401・403が重なる| ReloadTeam["古い操作を破棄し現在の本人と権限を確認"]
+    ReloadTeam -->|作成権限あり| Create
+    ReloadTeam -->|作成権限なし| NoCreation
+    ReloadTeam -->|未認証| Login
+    ReloadTeam -->|取得失敗・前の結果を伏せて再試行| ReloadTeam
+    Create -->|作成権限なし| NoCreation["操作を終了し一覧へのリンクを表示"]
+    NoCreation --> EnterTeams
+    Create -->|未認証| Login
 
     Board -->|カードを押すと右側に開く| Detail["チケット詳細<br/>添付資料・変更履歴"]
     Detail -.->|担当・進捗・添付の有無を反映| Board
     Board -->|新規起票| Form["起票フォーム（右側）"]
     Board --> Requests["起票申請"]
-    Requests -->|ボードに戻る| Board
+    Requests -->|ボードに戻る| EnterBoard
     Board -->|完了済みをすべて見る| Finished["完了済み一覧"]
-    Finished -->|ボードに戻る| Board
+    Finished -->|ボードに戻る| EnterBoard
     Board --> Archived["アーカイブ一覧"]
-    Archived -->|ボードに戻る| Board
+    Archived -->|ボードに戻る| EnterBoard
     Board -->|リーダー| Settings["チーム設定"]
     Settings --> Rules["操作ルール・個別権限"]
     Rules -->|入力に不備| Correction["操作と対象者を示し、入力を保持"]
     Correction --> Rules
     Rules -->|未保存で戻る| Discard["離脱の確認"]
-    Discard -->|離れる| Board
+    Discard -->|離れる| EnterBoard
     Discard -->|残る| Rules
     Rules -->|ログイン交代| CheckViewer["前の入力を破棄して権限を再確認"]
     CheckViewer -->|リーダー| Settings
@@ -39,7 +88,7 @@ flowchart TD
     Rules -->|変更を保存| Saved["確定した設定・権限を再表示"]
     Rules -->|他のリーダーと競合| Compare["最新版と変更案を比較"]
     Compare -->|復元または破棄| Rules
-    Saved -->|ボードに戻る| Board
+    Saved -->|ボードに戻る| EnterBoard
     Settings --> Members["メンバー管理"]
     Members -->|メンバーを追加| Candidate["自社の未所属社員を選択"]
     Candidate -->|新規・再加入を確認| Added["一般メンバーとして追加・個別権限なし"]
@@ -58,8 +107,8 @@ flowchart TD
     Roles -->|キャンセル・競合時の再取得| Members
     Roles -->|別の社員の役割変更を確定| Members
     Roles -->|自分の降格を確定| VerifyRole
-    VerifyRole -->|同じ本人が脱退済み| Teams
-    VerifyRole -->|同じ本人が一般メンバー| Board
+    VerifyRole -->|同じ本人が脱退済み| EnterTeams
+    VerifyRole -->|同じ本人が一般メンバー| EnterBoard
     VerifyRole -->|別の社員| CurrentViewer["現在の社員の権限で表示"]
     VerifyRole -->|再昇格なら管理情報を1回再取得| Members
     VerifyRole -->|通信失敗時は読み取りだけ再試行| VerifyRole

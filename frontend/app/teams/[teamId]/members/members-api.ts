@@ -1,5 +1,5 @@
 import type { AccessRecovery } from "../team-admin-view";
-import { readTeams } from "@team-task-board/board-contracts/teams";
+import { fetchMyTeams } from "../../my-teams.ts";
 import { readMembers, type MembershipChange } from "@team-task-board/board-contracts/members";
 
 export async function requestMembers(teamId: string, signal: AbortSignal, change?: MembershipChange) {
@@ -22,12 +22,8 @@ export async function requestMembers(teamId: string, signal: AbortSignal, change
 export async function recoverSelfChange(
   teamId: string, employeeId: string, action: "demote" | "remove", signal: AbortSignal,
 ): Promise<AccessRecovery> {
-  const response = await fetch("/api/teams", {
-    cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  });
-  if (response.status === 401) return { action: "redirect", path: "/login" };
-  if (response.status !== 200) throw new Error("現在の所属を確認できません。");
-  const current = readTeams(await response.json());
+  const current = await fetchMyTeams(signal);
+  if (!current) return { action: "redirect", path: "/login" };
   if (current.viewerEmployeeId.toLowerCase() !== employeeId.toLowerCase()) return null;
   const team = current.teams.find(row => row.teamId.toLowerCase() === teamId.toLowerCase());
   if (team?.role === "leader") return { action: "reload" };

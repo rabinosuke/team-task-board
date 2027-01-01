@@ -1,5 +1,7 @@
 import { isUuid } from "@team-task-board/validation";
 
+export { normalizeTeamName, parseTeamCreation, readCreatedTeam, teamNameHint, type TeamCreation } from "./team-creation.ts";
+
 // ボードの役割コード。DBの区分と通信で同じ定義を使う。
 export const TEAM_ROLES = ["leader", "member"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];

@@ -25,7 +25,8 @@
 | 再設定の操作記録 | [操作ID・社員内部ID・内容ハッシュの参照と追記](../platform-api/drizzle/0026_password_reset_operations.sql) | なし |
 | 社員セッション | 検索・登録、[失効日時だけ更新](../platform-api/drizzle/0025_revoke_employee_sessions.sql) | なし |
 | 運営者 | なし | なし |
-| チーム | なし | 検索、採番・操作ルール5列・設定の版だけ更新 |
+| チーム | なし | 検索、会社ID・名前を指定して登録、採番・操作ルール5列・設定の版だけ更新 |
+| チーム作成の操作記録 | なし | 会社・本人・操作・チームのIDだけ参照・登録 |
 | 所属 | なし | 検索、チーム・会社・社員IDと役割を登録、役割・加入日時・所属終了日時だけ更新 |
 | チーム作成権限 | なし | 検索・登録・削除 |
 | メンバー個別権限 | なし | 検索・登録・削除 |
@@ -48,7 +49,7 @@ PostgreSQLは両APIで1つ使う。テーブルの担当は、そのデータを
 | 担当 | 管理するテーブル |
 | --- | --- |
 | 共通基盤 `platform-api` | `companies`、`employees`、`employee_registration_ops`、`operators`、`employee_sessions`、`operator_sessions`、`employee_auth_tokens`、`password_reset_ops` |
-| ボード `task-board-api` | `team_creation_grants`、`teams`、`team_memberships`、`team_member_permissions`、`tickets`、`ticket_attachments`、`ticket_events`、`board_preferences` |
+| ボード `task-board-api` | `team_creation_grants`、`team_creation_ops`、`teams`、`team_memberships`、`team_member_permissions`、`tickets`、`ticket_attachments`、`ticket_events`、`board_preferences` |
 | 共通の管理操作履歴 | `admin_events`。各APIが、自分の担当する操作の履歴を、その操作と同時に追記する |
 
 | 日本語名 | テーブル名 | 保存するもの |
@@ -63,6 +64,7 @@ PostgreSQLは両APIで1つ使う。テーブルの担当は、そのデータを
 | 招待・再設定トークン | `employee_auth_tokens` | 初回パスワード設定・再設定のリンクの照合に使う情報 |
 | チーム作成権限 | `team_creation_grants` | 会社管理者からボードのチーム作成を許可された社員 |
 | チーム | `teams` | チームの基本情報と、全体に適用する操作ルール |
+| チーム作成の操作記録 | `team_creation_ops` | 作成者と操作ごとに作成先のチームを照合 |
 | チーム所属 | `team_memberships` | 社員とチームの組み合わせ、リーダー・メンバーの役割 |
 | メンバー個別権限 | `team_member_permissions` | あるメンバーに許可した操作 |
 | チケット | `tickets` | 起票申請と作業の状態、担当者、期限、アーカイブ状態 |
@@ -85,6 +87,8 @@ erDiagram
     EMPLOYEES ||--o{ EMPLOYEE_AUTH_TOKENS : "招待・再設定に使う"
     EMPLOYEES ||--o| TEAM_CREATION_GRANTS : "チーム作成を許可される"
     EMPLOYEES ||--o{ TEAM_MEMBERSHIPS : "ボードに所属する"
+    EMPLOYEES ||--o{ TEAM_CREATION_OPS : "作成する"
+    TEAMS ||--o| TEAM_CREATION_OPS : "操作を特定する"
     TEAMS ||--o{ TEAM_MEMBERSHIPS : "メンバーを持つ"
     TEAM_MEMBERSHIPS ||--o{ TEAM_MEMBER_PERMISSIONS : "操作権限を持つ"
     TEAM_MEMBERSHIPS ||--o| BOARD_PREFERENCES : "表示設定を持つ"
@@ -247,6 +251,20 @@ erDiagram
 | 社員内部ID | `employee_id` | ID | ○ | 複合PKの一部。権限を付与された社員 |
 
 複合PKは `(company_id, employee_id)`。同じ2列で `employees(company_id, id)` を参照し、別会社の社員への付与を防ぐ。[チーム作成権限の検索](../task-board-api/teams/can-create-team.ts)ではその社員の行がある場合だけ `canCreateTeam` を真にする。会社管理者資格や所属件数からは判定しない。[社員管理](employee-management.md)の付与で1行追加、解除で削除し、変更者・対象・変更日時と変更前後の `canCreateTeam` を同時に `admin_events` に `team_creation_grant_changed` として記録する。社員登録直後は権限行がなく、チーム数が0件の社員にも付与できる。
+
+### チーム作成の操作記録 `team_creation_ops`
+
+[0027](../platform-api/drizzle/0027_create_team.sql) で追加。既存チームのデータ・設定を変更しない。
+
+| 列 | 意味・制約 |
+| --- | --- |
+| `company_id, employee_id, operation_id` | UUIDの複合主キー。会社と作成者は社員の複合外部キー |
+| `team_id` | 作成したチームの内部ID。重複不可。会社IDと合わせてチームへの複合外部キー |
+| `created_at` | 登録日時。DBで設定する |
+
+- `lock_team_creation_grant` は検索先を固定し、利用開始済みの本人の作成権限行をロックした結果を返す。ボードAPIだけに実行を許可し、権限行のUPDATEは許可しない。解除と作成の順序を確定してから操作記録を照合する。
+- [作成](../task-board-api/teams/create-team.ts)でチーム・リーダー所属・操作記録・管理履歴（`team_created`）を各1件追加する。履歴には会社、チーム、作成者、対象社員、日時と作成後のチーム名・役割を記録する。失敗は全件取り消す。
+- 再送は作成先の現在の所属とチーム名を照合し、一致すれば元のIDを返す。所属なし・名前違いは409、作成権限を失っていれば403。再送による追加は0件。チーム名自体に一意制約は設けない。
 
 ### チーム `teams`
 

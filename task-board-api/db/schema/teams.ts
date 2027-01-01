@@ -81,6 +81,25 @@ export const teams = pgTable(
   ],
 );
 
+// 名前は重複できるので、再送時は本人と操作IDから作成済みチームを特定する。
+export const teamCreationOps = pgTable("team_creation_ops", {
+  companyId: uuid("company_id").notNull(),
+  employeeId: uuid("employee_id").notNull(),
+  operationId: uuid("operation_id").notNull(),
+  teamId: uuid("team_id").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [
+  primaryKey({ columns: [t.companyId, t.employeeId, t.operationId] }),
+  foreignKey({
+    name: "team_creation_ops_employee_fk", columns: [t.companyId, t.employeeId],
+    foreignColumns: [employees.companyId, employees.id],
+  }),
+  foreignKey({
+    name: "team_creation_ops_team_fk", columns: [t.companyId, t.teamId],
+    foreignColumns: [teams.companyId, teams.id],
+  }),
+]);
+
 // チーム内での社員の役割。
 export const teamMembershipRole = pgEnum("team_membership_role", TEAM_ROLES);
 

@@ -33,6 +33,7 @@ export default function RequestActions({ draft, viewerEmployeeId, detail, saving
   const [error, setError] = useState("");
   const allowed = requestActions(detail, detail.canReview);
   const { version, assigneeOptions, attachments } = detail;
+  if (assigned && !assigneeOptions.some(option => option.employeeId === assigned)) setAssigned("");
   if (!Object.values(allowed).some(Boolean)) return null;
   const action = mode ?? (allowed.approve ? "approve" : allowed.resubmit ? "resubmit" : allowed.reject ? "reject" : "withdraw");
   const reasonRequired = action === "return" || action === "reject";

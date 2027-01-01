@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useTeamAccess } from "../../team-access";
 import {
   ATTACHMENT_ACCEPT, ATTACHMENT_LABELS, MAX_ATTACHMENT_MB, MAX_ATTACHMENTS,
   checkAttachments, type TicketAttachment,
@@ -38,7 +38,7 @@ type Props = {
 export default function TicketAttachments({
   source, teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange, onUnavailable, onCheck,
 }: Props) {
-  const router = useRouter();
+  const { checkpoint } = useTeamAccess();
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -94,6 +94,7 @@ export default function TicketAttachments({
 
   async function download(file: TicketAttachment) {
     if (request.current) return;
+    const current = checkpoint();
     const controller = new AbortController();
     clearNotice();
     request.current = controller;
@@ -101,10 +102,10 @@ export default function TicketAttachments({
     setError("");
     try {
       const result = await fetchTicketAttachment(teamId, ticketId, file.id, controller.signal, source);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !current()) return;
       if (!result.ok) {
         if (result.status === 401) {
-          router.replace("/login");
+          window.location.replace("/login");
         } else if (onUnavailable && (result.status === 404 || result.status === 403)) {
           onUnavailable();
         } else if (result.status === 404) {

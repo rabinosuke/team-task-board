@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { TeamSettings } from "@team-task-board/board-contracts/settings";
 import { listenForLogin } from "@/lib/login-change";
 import TeamViewError from "./team-view-error";
+import { TeamAccessContext, useTeamChecks, type TeamAccess } from "../team-access";
 
 type View<T> = T | "forbidden" | "not-found" | "restoring";
 export type AccessRecovery = { action: "redirect"; path: string } | { action: "reload" } | null;
@@ -30,6 +31,17 @@ export default function TeamAdminView<T extends TeamSettings>({ initial, load, C
   const [view, setView] = useState<View<T>>(initial);
   const [check, setCheck] = useState<"ready" | "checking" | "failed">("ready");
   const retry = useRef<() => void>(() => {});
+  const checks = useTeamChecks();
+  const sameViewer = useEffectEvent((next: T) =>
+    typeof view === "object" && view.team.viewerEmployeeId === next.team.viewerEmployeeId);
+  const access = useMemo<TeamAccess>(() => ({
+    checkpoint: checks.checkpoint,
+    register: checks.register,
+    async reload(_reason, current) {
+      // 引き継ぎ一覧は詳細を閉じたときに更新する。再確認をまたいだ保存は今の詳細も取り直す。
+      if (current && !current()) retry.current();
+    },
+  }), [checks]);
   const recoverAccess = useRef<Recover | null>(null);
   const setRecovery = useCallback((recover: Recover | null) => { recoverAccess.current = recover; }, []);
   const [destination, setDestination] = useState<string | null>(null);
@@ -40,6 +52,7 @@ export default function TeamAdminView<T extends TeamSettings>({ initial, load, C
   useEffect(() => {
     let current: AbortController | undefined;
     function conceal() {
+      checks.invalidate();
       current?.abort();
       setCheck("checking");
     }
@@ -63,7 +76,10 @@ export default function TeamAdminView<T extends TeamSettings>({ initial, load, C
             if (controller.signal.aborted) return;
           }
         }
-        if (result.status === 401) {
+        const recheck = result.status === 200 && result.data && sameViewer(result.data);
+        const detail = recheck ? await checks.recheck(controller.signal) : undefined;
+        if (controller.signal.aborted) return;
+        if (result.status === 401 || detail === "expired") {
           setView("forbidden");
           router.replace("/login");
           return;
@@ -100,13 +116,14 @@ export default function TeamAdminView<T extends TeamSettings>({ initial, load, C
     window.addEventListener("pageshow", restore);
     retry.current = verify;
     return () => {
+      checks.invalidate();
       current?.abort();
       unsubscribe();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("focus", verify);
       window.removeEventListener("pageshow", restore);
     };
-  }, [teamId, router, load]);
+  }, [teamId, router, load, checks]);
 
   // 担当チケットが増えても設定の版は変わらない。同じ版なら再取得した一覧を優先する。
   function apply(next: T) {
@@ -128,8 +145,10 @@ export default function TeamAdminView<T extends TeamSettings>({ initial, load, C
       {check === "checking" && <p role="status" className="p-6">チーム設定の閲覧権限を確認中…</p>}
       {check === "failed" && <RetryAccess retry={() => retry.current()} />}
       <div hidden={check !== "ready"}>
-        {view !== "restoring" && <Content key={view.team.viewerEmployeeId} data={view} refresh={() => retry.current()}
-          ready={check === "ready"} setRecovery={setRecovery} apply={apply} />}
+        <TeamAccessContext value={access}>
+          {view !== "restoring" && <Content key={view.team.viewerEmployeeId} data={view} refresh={() => retry.current()}
+            ready={check === "ready"} setRecovery={setRecovery} apply={apply} />}
+        </TeamAccessContext>
       </div>
     </>
   );

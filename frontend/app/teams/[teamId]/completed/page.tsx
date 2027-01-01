@@ -1,5 +1,5 @@
-import TicketListPage from "../ticket-list-page";
+import TeamScreen from "@/app/team-screen";
 
 export default function CompletedPage({ params }: { params: Promise<{ teamId: string }> }) {
-  return <TicketListPage params={params} source="completed" />;
+  return <TeamScreen params={params} source="completed" />;
 }

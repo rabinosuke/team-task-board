@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/is-uuid.ts",
+    "./visible-text": "./src/visible-text.ts",
     "./iso-date-time": "./src/is-iso-date-time.ts"
   },
   "scripts": {

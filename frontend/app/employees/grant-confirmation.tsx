@@ -25,7 +25,8 @@ export default function GrantConfirmation({ employee, busy, cancel, confirm }: P
       </div>
       <p id="grant-impact" className="text-sm leading-6">
         チーム作成権限を{revoke ? "解除" : "付与"}します。現在のチームでの役割や権限は変わりません。
-        <span className="mt-2 block">チーム作成画面は準備中です。</span>
+        <span className="mt-2 block">{revoke ? "チーム一覧から新しいチームを作成できなくなります。"
+          : "チーム一覧からチームを作成でき、作成した本人が最初のリーダーになります。"}</span>
       </p>
       {/* 一覧の操作は右端。連続クリックでも確定しないように確定は左に離す。 */}
       <div className="mt-6 flex flex-row-reverse justify-between gap-2 text-sm font-semibold">

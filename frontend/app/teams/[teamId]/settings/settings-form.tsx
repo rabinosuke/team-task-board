@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TeamSettings } from "@team-task-board/board-contracts/settings";
+import { TeamName } from "@/app/teams/team-name";
 import { TeamRoleBadge } from "@/app/team-role";
 import { useLeaveWarning } from "@/app/use-leave-warning";
 import SettingsFields from "./settings-fields";
@@ -128,7 +129,7 @@ export default function SettingsForm({ data: refreshed }: { data: TeamSettings }
       <header className="my-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold tracking-tight">チーム設定</h1>
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <span className="font-medium wrap-anywhere">{team.name}</span><TeamRoleBadge role={team.role} />
+          <span className="font-medium wrap-anywhere"><TeamName name={team.name} /></span><TeamRoleBadge role={team.role} />
           <a href={busy ? undefined : `/teams/${team.teamId}/members`} aria-disabled={busy}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 aria-disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800">
             メンバー管理

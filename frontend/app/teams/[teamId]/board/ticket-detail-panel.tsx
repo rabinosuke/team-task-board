@@ -10,8 +10,8 @@ import TicketTime from "./ticket-time";
 export default function TicketDetailPanel(props: TicketDetailPanelProps) {
   const { teamId, viewerEmployeeId, source = "board", statusLabels, onClose } = props;
   const {
-    panelRef, detail, editing, saving, notice, attachmentNotice, save,
-    cancelEdit, startEdit, clearPanel, clearAttachmentNotice, reload,
+    panelRef, editForm, detail, editing, saving, notice, attachmentNotice, save,
+    cancelEdit, startEdit, clearPanel, clearAttachmentNotice, retryDetail,
     draft, restoring, checkAttachmentsAfterCancel,
   } = useTicketDetail(props);
 
@@ -59,8 +59,9 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
 
         {detail.status === "success" && editing && (
           <TicketEditForm
-            ticket={detail.ticket}
-            initial={restoring && draft ? draft : detail.ticket}
+            formRef={editForm}
+            ticket={editing}
+            initial={restoring && draft ? draft : editing}
             saving={saving}
             error={notice?.text}
             onCancel={cancelEdit}
@@ -70,7 +71,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
 
         {/* 詳細APIから取得した1件を表示する。 */}
         {detail.status === "success" && (
-          <div hidden={editing} className="space-y-6">
+          <div hidden={editing !== null} className="space-y-6">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-sm font-medium tabular-nums">
                 チケット #{detail.ticket.ticketNo}
@@ -180,7 +181,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
             </section>
 
             <TicketAttachments
-              key={`${detail.ticket.id}-${detail.ticket.archivedAt}`}
+              key={`${detail.ticket.id}-${detail.ticket.archivedAt}-${detail.ticket.canEdit}`}
               teamId={teamId}
               ticketId={detail.ticket.id}
               attachments={detail.ticket.attachments}
@@ -205,7 +206,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
             <p role="alert">チケット詳細を取得できませんでした。</p>
             <button
               type="button"
-              onClick={reload}
+              onClick={retryDetail}
               className="rounded border px-3 py-2"
             >
               再試行

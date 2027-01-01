@@ -34,8 +34,8 @@ function selectActiveTeamsForEmployee(db: Reader, employee: EmployeeIdentity, te
 }
 
 // 一覧画面用。同名チームの並び順も一定にする。
-export async function listTeamsForEmployee(employee: EmployeeIdentity): Promise<TeamSummary[]> {
-  return selectActiveTeamsForEmployee(getDb(), employee).orderBy(
+export async function listTeamsForEmployee(employee: EmployeeIdentity, db: Reader = getDb()): Promise<TeamSummary[]> {
+  return selectActiveTeamsForEmployee(db, employee).orderBy(
     asc(teams.name),
     asc(teams.id),
   );

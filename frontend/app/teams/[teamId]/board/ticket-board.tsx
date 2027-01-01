@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BoardColumn, BoardResponse } from "@team-task-board/board-contracts/tickets";
+import { TeamName } from "@/app/teams/team-name";
 import { TeamRoleBadge } from "@/app/team-role";
 import { filterColumns, groupByAssignee, type AssigneeFilter } from "./board-view";
 import { statusColors } from "./ticket-status";
@@ -140,7 +141,7 @@ export default function TicketBoard({ team, columns }: BoardResponse) {
   return (
     <div ref={boardRef}>
       <header className="mt-6 flex flex-wrap items-center gap-3">
-        <h1 className="min-w-0 text-2xl font-bold wrap-anywhere">{team.name}</h1>
+        <h1 className="min-w-0 text-2xl font-bold"><TeamName name={team.name} /></h1>
         <TeamRoleBadge role={team.role} />
         <div className="ml-auto flex flex-wrap items-center gap-3">
           <Link

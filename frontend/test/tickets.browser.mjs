@@ -778,12 +778,12 @@ scenario("同じ社員の再ログインでは起票内容と添付を保持し�
 
   async function recheck(code) {
     const release = Promise.withResolvers();
-    const path = url => url.pathname === new URL(board).pathname;
+    const path = url => url.pathname === "/api" + new URL(board).pathname;
     await page.route(path, async route => {
       await release.promise;
       await route.continue();
     }, { times: 1 });
-    const refresh = page.waitForRequest(r => path(new URL(r.url())) && r.headers().rsc === "1");
+    const refresh = page.waitForRequest(r => path(new URL(r.url())) && r.method() === "GET");
     // 履歴用に残る非表示のチーム一覧を除き、表示中のボードの読み込みを待つ。
     const loading = page.getByRole("status").filter({ hasText: "最新の情報を読み込み中…" });
     try {
@@ -1640,7 +1640,7 @@ scenario("社員管理で同名の社員を選び、付与・解除を本人の�
   const showTeams = async expected => {
     await ordinary.goto(base + "/", { waitUntil: "networkidle" });
     assert.equal(await ordinary.getByRole("link", { name: "社員管理" }).count(), 0);
-    assert.equal(await ordinary.getByText("チームを作成（準備中）").count(), expected ? 1 : 0);
+    assert.equal(await ordinary.getByRole("link", { name: "チームを作成", exact: true }).count(), expected ? 1 : 0);
     assert.equal((await (await ordinary.request.get(base + "/api/teams")).json()).permissions.canCreateTeam, expected);
   };
   await showTeams(false);
@@ -1826,7 +1826,7 @@ scenario("チーム一覧の表示中に他タブでログイン交代すると�
   assert.equal((await api.patch(grantApi, { data: { ...change, action: "grant" } })).status(), 204);
   await page.goto(base + "/", { waitUntil: "networkidle" });
   const admin = page.getByRole("link", { name: "社員管理", exact: true });
-  const create = button(page, "チームを作成（準備中）");
+  const create = page.getByRole("link", { name: "チームを作成", exact: true });
   await admin.waitFor();
   assert.equal(await create.count(), 0);
   const tab = await page.context().newPage();
@@ -1880,7 +1880,7 @@ scenario("社員管理の確定後に一覧が読めなくても保存済み・�
   }
 });
 
-scenario("社員管理の再取得後に検索位置を復元し準備中の機能を案内する", async ({ page, dialog }) => {
+scenario("社員管理の再取得後に検索位置を復元し作成権限の効果を案内する", async ({ page, dialog }) => {
   await openEmployees(page);
   const search = page.getByRole("searchbox");
   await search.fill("one");
@@ -1892,7 +1892,7 @@ scenario("社員管理の再取得後に検索位置を復元し準備中の機�
   assert.deepEqual(await search.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
     [true, "one", 1, 2]);
   await employeeAction(page, "one").click();
-  assert.match(await dialog.innerText(), /チーム作成画面は準備中/);
+  assert.match(await dialog.innerText(), /作成した本人が最初のリーダー/);
   await page.keyboard.press("Escape");
   assert.ok(await employeeAction(page, "one").evaluate(el => el === document.activeElement));
 });
@@ -4160,7 +4160,7 @@ scenario("パスワード再設定に備え、ボード復帰時の再確認中�
   const field = dialog.locator('[name="title"]');
   await field.fill("復帰前の下書き");
   const release = Promise.withResolvers();
-  await page.route(board + "**", async route => {
+  await page.route(base + "/api" + new URL(board).pathname, async route => {
     await release.promise;
     await route.continue();
   }, { times: 1 });
@@ -4178,7 +4178,9 @@ scenario("パスワード再設定に備え、ボード復帰時の再確認中�
 async function pauseBoard(page, board, dialog) {
   const release = Promise.withResolvers();
   const pending = page.getByRole("status").filter({ hasText: "最新の情報を読み込み中…" });
-  await page.route(board + "**", async route => {
+  const path = new URL(board).pathname;
+  // ボードも申請一覧も本人を確認する業務データのGETを保留する。
+  await page.route(base + "/api" + path, async route => {
     await release.promise;
     await route.continue();
   }, { times: 1 });
@@ -4370,4 +4372,1388 @@ scenario("再確認中のEscで起票申請の差し戻し理由を消さない"
   } finally {
     if (creationMode !== "approval_required") await updateSettings(ctx, { creationMode });
   }
+});
+
+const teamsApi = base + "/api/teams";
+const createLink = page => page.getByRole("link", { name: "チームを作成", exact: true });
+const teamField = page => page.getByRole("textbox", { name: "チーム名", exact: true });
+
+async function changeCreationRight(api, id, grant) {
+  const { viewerEmployeeId, grantedEmployeeIds } = await (await api.get(grantApi)).json();
+  if (grantedEmployeeIds.includes(id) === grant) return;
+  const response = await api.patch(grantApi, {
+    data: { expectedViewerEmployeeId: viewerEmployeeId, employeeId: id, action: grant ? "grant" : "revoke" },
+  });
+  assert.equal(response.status(), 204);
+}
+
+async function openCreation(ctx, run) {
+  const actor = await ctx.member("one");
+  const current = await (await actor.request.get(teamsApi)).json();
+  const id = current.viewerEmployeeId;
+  await changeCreationRight(ctx.api, id, true);
+  try {
+    await actor.goto(base + "/", { waitUntil: "networkidle" });
+    await createLink(actor).click();
+    await teamField(actor).waitFor();
+    await run(actor, id);
+  } finally {
+    await changeCreationRight(ctx.api, id, current.permissions.canCreateTeam);
+  }
+}
+
+scenario("チーム作成は未所属から同名でも新しいボードを開き、初期設定と作成者が一致する", async ({ page, api, dialog }) => {
+  const { start, row, employeeCode, email } = await openInvitations(page, api);
+  await start.click();
+  await button(dialog, "招待メールを送る").click();
+  await row.getByText("設定待ち").waitFor();
+  const url = new URL(await invitationLink(api, email));
+  const guest = await page.context().browser().newContext({ viewport: { width: 360, height: 680 } });
+  guest.setDefaultTimeout(12000);
+  try {
+    const value = crypto.randomUUID();
+    const client = guest.request;
+    assert.equal((await client.post(activateApi, {
+      headers: { Origin: base }, data: { token: url.hash.slice("#invite=".length), password: value, confirmation: value },
+    })).status(), 204);
+    assert.equal((await client.post(base + "/api/auth/login", {
+      data: { companyId: company, employeeId: employeeCode, password: value },
+    })).status(), 200);
+    const initial = await (await client.get(teamsApi)).json();
+    assert.deepEqual(initial.teams, []);
+    assert.equal(initial.permissions.canCreateTeam, false);
+    const actor = await guest.newPage();
+    await actor.goto(base + "/teams/new");
+    await actor.getByText(/チームを作成できません/).waitFor();
+    assert.equal(await teamField(actor).count(), 0);
+    await changeCreationRight(api, initial.viewerEmployeeId, true);
+    const ids = new Set();
+    const name = "𠮷".repeat(90) + "  か\u3099開発";
+    for (let i = 0; i < 2; i++) {
+      await actor.goto(base + "/", { waitUntil: "networkidle" });
+      await createLink(actor).click();
+      await teamField(actor).fill("　" + name + " ");
+      const posted = actor.waitForResponse(r => r.url() === teamsApi && r.request().method() === "POST");
+      await teamField(actor).press("Enter");
+      const response = await posted;
+      assert.equal(response.status(), 201);
+      const { teamId } = await response.json();
+      ids.add(teamId);
+      await actor.waitForURL(base + "/teams/" + teamId + "/board");
+      await button(actor, "＋ 新規起票").waitFor();
+      assert.equal(await actor.getByRole("heading", { level: 1 }).textContent(), name);
+      assert.ok(await actor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const settings = await (await client.get(teamsApi + "/" + teamId + "/settings")).json();
+      assert.equal(settings.team.viewerEmployeeId, initial.viewerEmployeeId);
+      assert.equal(settings.team.role, "leader");
+      assert.equal(settings.members.length, 1);
+      assert.deepEqual(settings.rules, { creationMode: "all_direct", selfAssignEnabled: true, approvalScope: "leaders",
+        editScope: "leaders", reassignScope: "leaders" });
+    }
+    assert.equal(ids.size, 2);
+    assert.deepEqual(new Set((await (await client.get(teamsApi)).json()).teams.map(t => t.teamId)), ids);
+  } finally { await guest.close(); }
+});
+
+scenario("チーム作成の入力検査、取り消し、履歴復帰、再確認時の編集位置と権限解除", ctx => openCreation(ctx, async (page, id) => {
+  const input = teamField(page);
+  let sent = 0;
+  page.on("request", req => { if (req.url() === teamsApi && req.method() === "POST") sent++; });
+  await page.setViewportSize({ width: 320, height: 420 });
+  for (const text of ["　", "\u200b\u3099", "𠮷".repeat(101)]) {
+    await input.fill(text);
+    await input.press("Enter");
+    await page.getByText(/表示できる文字を含め/).waitFor();
+    assert.ok(await input.evaluate(el => document.activeElement === el));
+    assert.equal(await input.inputValue(), text);
+  }
+  await input.fill("総務チーム");
+  for (const type of ["paste", "drop", "beforeinput"]) {
+    await input.evaluate((el, type) => {
+      el.setSelectionRange(0, 2);
+      const data = new DataTransfer();
+      data.setData("text/plain", "上\n下");
+      const options = { bubbles: true, cancelable: true };
+      const event = type === "paste" ? new ClipboardEvent(type, { ...options, clipboardData: data })
+        : type === "drop" ? new DragEvent(type, { ...options, dataTransfer: data })
+        : new InputEvent(type, { ...options, data: "上\n下" });
+      if (el.dispatchEvent(event)) throw new Error("改行の入力を中止していません");
+    }, type);
+    await page.getByText(/改行は使えません/).waitFor();
+    assert.equal(await input.inputValue(), "総務チーム");
+    assert.ok(await button(page, "作成する").isDisabled());
+    await input.press("Enter");
+    await input.evaluate(el => el.form.requestSubmit());
+    assert.equal(sent, 0);
+    await input.fill("修正中");
+    assert.ok(await button(page, "作成する").isEnabled());
+    await input.fill("総務チーム");
+  }
+  await input.fill("原稿の下書き");
+  await cancelBack(page);
+  await selectDraft(input);
+  const get = page.waitForResponse(r => r.url() === teamsApi);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await get;
+  await input.waitFor();
+  await checkDraft(input, "原稿の下書き");
+  await button(page, "キャンセル").click();
+  await createLink(page).click();
+  assert.equal(await input.inputValue(), "");
+  await input.fill("破棄する");
+  await input.press("Escape");
+  await createLink(page).click();
+  assert.equal(await input.inputValue(), "");
+  await input.fill("履歴の下書き");
+  page.once("dialog", dialog => dialog.accept());
+  await page.goBack();
+  await createLink(page).waitFor();
+  await page.goForward();
+  assert.equal(await input.inputValue(), "");
+  await input.fill("権限の確認");
+  await changeCreationRight(ctx.api, id, false);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByText(/チームを作成できません/).waitFor();
+  assert.equal(await input.count(), 0);
+  await changeCreationRight(ctx.api, id, true);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await input.inputValue(), "");
+  assert.equal(sent, 0);
+}));
+
+scenario("チーム作成の応答喪失後の再送と作成後の取得失敗を分ける", ctx => openCreation(ctx, async page => {
+  const name = "確認-" + crypto.randomUUID();
+  const sent = [];
+  let failRead = false;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") {
+      if (!failRead) return route.continue();
+      failRead = false;
+      return route.abort();
+    }
+    const response = await route.fetch();
+    const { teamId } = await response.json();
+    sent.push({ key: route.request().headers()["idempotency-key"], teamId, replay: response.headers()["idempotency-replayed"] });
+    if (sent.length === 1) return route.abort();
+    failRead = true;
+    return route.fulfill({ response });
+  });
+  await page.setViewportSize({ width: 360, height: 380 });
+  await teamField(page).fill(name);
+  await button(page, "作成する").dblclick();
+  const retry = button(page, "同じ内容で再試行");
+  await retry.waitFor();
+  await page.keyboard.press("Enter");
+  assert.equal(sent.length, 1);
+  assert.equal(await teamField(page).inputValue(), name);
+  for (const part of [page.locator("main [role=alert]"), retry, button(page, "チーム一覧で確認")]) {
+    assert.ok(await part.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    }));
+  }
+  await retry.click();
+  await page.getByText(/チームは作成済みです/).waitFor();
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].key && sent[0].teamId);
+  assert.deepEqual(sent[1], { ...sent[0], replay: "true" });
+  await button(page, "再試行").click();
+  await page.waitForURL(base + "/teams/" + sent[0].teamId + "/board");
+  const { teams } = await (await page.request.get(teamsApi)).json();
+  assert.equal(teams.filter(t => t.name === name).length, 1);
+  assert.equal(sent.length, 2);
+}));
+
+scenario("チーム作成の保存中は再確認と離脱の取り消し後にも再送しない", ctx => openCreation(ctx, async page => {
+  const release = Promise.withResolvers(), committed = Promise.withResolvers();
+  let count = 0;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    count++;
+    const response = await route.fetch();
+    committed.resolve(await response.json());
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await teamField(page).fill("連続作成" + crypto.randomUUID());
+    await button(page, "作成する").dblclick();
+    const { teamId } = await committed.promise;
+    assert.ok(teamId);
+    await cancelBack(page);
+    const resumed = page.waitForResponse(r => r.url() === teamsApi && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await resumed;
+    await button(page, "作成中…").waitFor();
+    assert.ok(await button(page, "キャンセル").isDisabled());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    assert.equal(count, 1);
+    release.resolve();
+    await page.waitForURL(base + "/teams/" + teamId + "/board");
+    assert.equal(count, 1);
+  } finally { release.resolve(); }
+}));
+
+for (const reply of [201, 403]) {
+  scenario("チーム作成の保存と社員交代が重なっても前の応答で移動しない " + reply, ctx => openCreation(ctx, async page => {
+    const posted = Promise.withResolvers(), release = Promise.withResolvers(), finish = Promise.withResolvers();
+    const checking = Promise.withResolvers(), resume = Promise.withResolvers();
+    let hold = false;
+    await page.route(teamsApi, async route => {
+      if (route.request().method() === "POST") {
+        const response = reply === 201 ? await route.fetch() : null;
+        posted.resolve(response?.status() ?? reply);
+        await release.promise;
+        await route.fulfill(response ? { response } : { status: reply }).catch(() => {});
+        finish.resolve();
+        return;
+      }
+      if (hold) {
+        checking.resolve();
+        await resume.promise;
+      }
+      await route.continue().catch(() => {});
+    });
+    try {
+      await teamField(page).fill("交代前" + crypto.randomUUID());
+      await button(page, "作成する").click();
+      assert.equal(await posted.promise, reply);
+      const tab = await page.context().newPage();
+      hold = true;
+      await signIn(tab, "second");
+      await page.bringToFront();
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await checking.promise;
+      if (reply === 403) {
+        release.resolve();
+        await finish.promise;
+      }
+      resume.resolve();
+      await page.getByText(/チームを作成できません/).waitFor();
+      release.resolve();
+      await finish.promise;
+      assert.equal(await teamField(page).count(), 0);
+      assert.equal(page.url(), base + "/teams/new");
+      assert.equal((await (await page.request.get(teamsApi)).json()).permissions.canCreateTeam, false);
+    } finally { resume.resolve(); release.resolve(); }
+  }));
+}
+
+scenario("チーム作成の再確認に失敗しても下書きを保ち、セッション切れなら破棄してログインへ戻る", ctx => openCreation(ctx, async page => {
+  const input = teamField(page);
+  const warnings = [];
+  page.on("dialog", async d => { warnings.push(d.type()); await d.dismiss(); });
+  await input.fill("途中のチーム名");
+  await selectDraft(input);
+  await page.route(teamsApi, route => route.abort(), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(page, "再試行").waitFor();
+  assert.equal(await input.count(), 0);
+  await button(page, "再試行").click();
+  await input.waitFor();
+  await checkDraft(input, "途中のチーム名");
+  await page.context().clearCookies();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForURL(base + "/login");
+  assert.deepEqual(warnings, []);
+}));
+
+scenario("チーム作成は保存直前の権限解除を拒否し再付与されても前の入力を復元しない", ctx => openCreation(ctx, async (page, id) => {
+  const before = await (await page.request.get(teamsApi)).json();
+  await teamField(page).fill("登録しないチーム");
+  await changeCreationRight(ctx.api, id, false);
+  const posted = page.waitForResponse(r => r.request().method() === "POST" && r.url() === teamsApi);
+  await button(page, "作成する").click();
+  assert.equal((await posted).status(), 403);
+  await page.getByText(/チームを作成できません/).waitFor();
+  assert.deepEqual((await (await page.request.get(teamsApi)).json()).teams, before.teams);
+  await changeCreationRight(ctx.api, id, true);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await teamField(page).inputValue(), "");
+}));
+
+// 更新の確定、権限確認、ブラウザへの応答を別々に進める。
+const teamResponse = (page, method) => page.waitForResponse(r => r.url() === teamsApi && r.request().method() === method);
+const focusCreation = page => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+scenario("チーム作成の修正確認・確定後に権限を失っても同じ本人なら保存したボードを開く", ctx => openCreation(ctx, async (page, id) => {
+  const stored = Promise.withResolvers(), release = Promise.withResolvers();
+  let posts = 0;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() === "GET") return route.continue();
+    posts++;
+    const response = await route.fetch();
+    stored.resolve(await response.json());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await teamField(page).fill("確定後の解除");
+    await button(page, "作成する").click();
+    const { teamId } = await stored.promise;
+    await changeCreationRight(ctx.api, id, false);
+    const read = teamResponse(page, "GET");
+    await focusCreation(page);
+    const current = await (await read).json();
+    assert.equal(current.permissions.canCreateTeam, false);
+    assert.equal(current.teams.find(team => team.teamId === teamId)?.role, "leader");
+    await page.getByRole("status").filter({ hasText: "作成中…" }).waitFor();
+    assert.equal(await teamField(page).count(), 0);
+    assert.equal(await page.getByText(/チームを作成できません/).count(), 0);
+    await page.keyboard.press("Escape");
+    release.resolve();
+    await page.waitForURL(base + "/teams/" + teamId + "/board");
+    assert.equal(posts, 1);
+  } finally { release.resolve(); }
+}));
+
+scenario("チーム作成の修正確認・単独の401は一覧を待たずにログインへ移動する", ctx => openCreation(ctx, async page => {
+  await teamField(page).fill("期限切れ");
+  await page.context().clearCookies();
+  let reads = 0;
+  const warnings = [];
+  page.on("dialog", async dialog => { warnings.push(dialog.type()); await dialog.dismiss(); });
+  await page.route(teamsApi, route => {
+    if (route.request().method() === "POST") return route.continue();
+    reads++;
+    return route.abort();
+  });
+  const posted = teamResponse(page, "POST");
+  await button(page, "作成する").click();
+  assert.equal((await posted).status(), 401);
+  await page.getByRole("heading", { name: "社員ログイン" }).or(button(page, "再試行")).waitFor();
+  assert.equal(reads, 0);
+  await page.waitForURL(base + "/login");
+  assert.deepEqual(warnings, []);
+}));
+
+for (const status of [401, 403]) {
+  scenario("チーム作成の修正確認・本人再確認中の拒否は最新の作成権限を優先 " + status, ctx => openCreation(ctx, async (page, id) => {
+    const rejected = Promise.withResolvers(), release = Promise.withResolvers();
+    const checking = Promise.withResolvers(), resume = Promise.withResolvers();
+    let posts = 0;
+    await page.route(teamsApi, async route => {
+      if (route.request().method() === "POST") {
+        posts++;
+        const response = status === 403 ? await route.fetch() : null;
+        rejected.resolve(response?.status() ?? status);
+        await release.promise;
+        return route.fulfill(response ? { response } : { status });
+      }
+      const response = await route.fetch();
+      checking.resolve(await response.json());
+      await resume.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      await teamField(page).fill("破棄する下書き");
+      await changeCreationRight(ctx.api, id, false);
+      const posted = teamResponse(page, "POST");
+      await button(page, "作成する").click();
+      assert.equal(await rejected.promise, status);
+      await changeCreationRight(ctx.api, id, true);
+      const read = teamResponse(page, "GET");
+      await focusCreation(page);
+      assert.equal((await checking.promise).permissions.canCreateTeam, true);
+      release.resolve();
+      assert.equal((await posted).status(), status);
+      await page.getByText("チーム情報を確認中…").waitFor();
+      assert.equal(await teamField(page).count(), 0);
+      resume.resolve();
+      assert.equal((await read).status(), 200);
+      await teamField(page).or(page.getByText(/チームを作成できません/)).waitFor();
+      assert.ok(await teamField(page).isVisible());
+      assert.equal(await teamField(page).inputValue(), "");
+      assert.equal(posts, 1);
+    } finally { release.resolve(); resume.resolve(); }
+  }));
+}
+
+scenario("チーム作成の修正確認・別タブで社員交代して取得に失敗したら前の結果を伏せる", ctx => openCreation(ctx, async (page, id) => {
+  await page.route(teamsApi, route => route.request().method() === "GET" ? route.abort() : route.continue());
+  await teamField(page).fill("前の人のチーム");
+  await button(page, "作成する").click();
+  await page.getByText(/チームは作成済み/).waitFor();
+  const tab = await page.context().newPage();
+  const failed = page.waitForEvent("requestfailed", req => req.url() === teamsApi);
+  await signIn(tab, "second");
+  await page.bringToFront();
+  await failed;
+  assert.notEqual((await (await page.request.get(teamsApi)).json()).viewerEmployeeId, id);
+  await button(page, "再試行").waitFor();
+  assert.equal(await page.locator("main [role=alert]").innerText(), "チーム情報を確認できませんでした。");
+  await page.unroute(teamsApi);
+  await button(page, "再試行").click();
+  await page.getByText(/チームを作成できません/).waitFor();
+  assert.equal(await teamField(page).count(), 0);
+}));
+
+scenario("チーム作成の修正確認・即時の503で再試行を連打しても1回だけ再送する", ctx => openCreation(ctx, async page => {
+  const sent = [];
+  await page.route(teamsApi, async route => {
+    if (route.request().method() === "GET") return route.continue();
+    sent.push(route.request().headers()["idempotency-key"]);
+    return route.fulfill({ status: 503 });
+  });
+  await page.setViewportSize({ width: 360, height: 380 });
+  await teamField(page).fill("再試行");
+  await button(page, "作成する").click();
+  const retry = button(page, "同じ内容で再試行");
+  await retry.waitFor();
+  const checked = teamResponse(page, "GET");
+  await retry.dblclick({ delay: 120 });
+  await checked;
+  await retry.waitFor();
+  await page.keyboard.press("Enter");
+  assert.equal(sent.length, 2);
+  assert.equal(new Set(sent).size, 1);
+  await retry.click();
+  await retry.waitFor();
+  assert.equal(sent.length, 3);
+  assert.equal(new Set(sent).size, 1);
+}));
+
+async function addNamedTeam(page, expectedViewerEmployeeId, name) {
+  const response = await page.request.post(teamsApi, {
+    headers: { "Idempotency-Key": crypto.randomUUID() }, data: { name, expectedViewerEmployeeId },
+  });
+  assert.equal(response.status(), 201);
+  return (await response.json()).teamId;
+}
+
+scenario("チーム作成の修正確認・結果不明から一覧に戻って同名チームを区別する", ctx => openCreation(ctx, async (page, id) => {
+  const name = "営業" + crypto.randomUUID();
+  const old = await addNamedTeam(page, id, name);
+  await page.reload({ waitUntil: "networkidle" });
+  let created;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    created = (await (await route.fetch()).json()).teamId;
+    return route.abort();
+  });
+  await teamField(page).fill(name);
+  await button(page, "作成する").click();
+  await button(page, "チーム一覧で確認").click();
+  await page.waitForURL(base + "/");
+  await createLink(page).waitFor();
+  const links = page.getByRole("link", { name: new RegExp(name) });
+  assert.equal(await links.count(), 2);
+  assert.equal(new Set(await links.evaluateAll(nodes => nodes.map(el => el.getAttribute("aria-label")))).size, 2);
+  const notice = page.getByRole("main").getByRole("status");
+  assert.match(await notice.innerText(), /同名のチームが2件/);
+  assert.match(await notice.innerText(), /作成結果は未確認/);
+  for (const teamId of [old, created]) {
+    const row = page.getByRole("listitem").filter({ has: page.locator('a[href="/teams/' + teamId + '/board"]') });
+    assert.ok((await row.innerText()).includes(teamId.slice(0, 8)));
+    assert.ok((await row.getByRole("link").getAttribute("aria-label")).includes(teamId.slice(0, 8)));
+  }
+  assert.ok((await notice.innerText()).includes(created.slice(0, 8)));
+  assert.ok(!(await notice.innerText()).includes(old.slice(0, 8)));
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await notice.count(), 0);
+}));
+
+scenario("チーム作成の修正確認・結果不明のまま未掲載なら処理中の可能性を案内する", ctx => openCreation(ctx, async page => {
+  await page.route(teamsApi, route => route.request().method() === "POST" ? route.abort() : route.continue());
+  await teamField(page).fill("未掲載" + crypto.randomUUID());
+  await button(page, "作成する").click();
+  await button(page, "同じ内容で再試行").waitFor();
+  await page.keyboard.press("Escape");
+  await createLink(page).waitFor();
+  assert.match(await page.getByRole("main").innerText(), /処理中の可能性/);
+}));
+
+scenario("チーム作成の修正確認・すべての利用先で連続空白と結合文字を表示する", ctx => openCreation(ctx, async (page, id) => {
+  const name = "開  発か\u3099";
+  const teamId = await addNamedTeam(page, id, name);
+  for (const path of ["board", "settings", "members", "completed", "archived", "requests"]) {
+    await page.goto(base + "/teams/" + teamId + "/" + path, { waitUntil: "networkidle" });
+    assert.ok((await page.locator("main").innerText()).includes(name), path);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+}));
+
+scenario("チーム作成の修正確認・初期表示と余白選択後のEscで取り消す", ctx => openCreation(ctx, async page => {
+  let posts = 0;
+  page.on("request", r => { if (r.url() === teamsApi && r.method() === "POST") posts++; });
+  for (const edit of [false, true]) {
+    if (edit) {
+      await teamField(page).fill("破棄する");
+      await page.mouse.click(5, 5);
+    }
+    assert.ok(await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape", isComposing: true, bubbles: true, cancelable: true,
+    }))));
+    assert.ok(await teamField(page).isVisible());
+    await page.keyboard.press("Escape");
+    await page.waitForURL(base + "/", { timeout: 4000 });
+    await createLink(page).click();
+    assert.equal(await teamField(page).inputValue(), "");
+  }
+  assert.equal(posts, 0);
+}));
+
+scenario("チーム作成の修正確認・一覧への移動が遅れても再送や取り消しを再開しない", ctx => openCreation(ctx, async page => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  let posts = 0;
+  await page.route(teamsApi, route => {
+    if (route.request().method() === "GET") return route.continue();
+    posts++;
+    return route.fulfill({ status: 503 });
+  });
+  await teamField(page).fill("移動を確認");
+  await button(page, "作成する").click();
+  await button(page, "同じ内容で再試行").waitFor();
+  await page.route(teamsApi, async route => {
+    started.resolve();
+    await resume.promise;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await button(page, "チーム一覧で確認").click();
+    await started.promise;
+    assert.equal(await button(page, "同じ内容で再試行").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    assert.equal(posts, 1);
+    resume.resolve();
+    await createLink(page).waitFor();
+    assert.match(await page.getByRole("main").innerText(), /処理中の可能性/);
+    assert.equal(posts, 1);
+  } finally { resume.resolve(); }
+}));
+
+// 一覧の応答を作ってから保留する。要求自体を遅らせると交代後の社員で取得されてしまう。
+scenario("チーム作成の再確認・社員交代前に取得した一覧と結果を表示しない", ctx => openCreation(ctx, async (page, id) => {
+  const name = "交代前" + crypto.randomUUID();
+  const held = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await teamField(page).fill(name);
+  await button(page, "作成する").click();
+  await button(page, "チーム一覧で確認").waitFor();
+  const created = (await (await page.request.get(teamsApi)).json()).teams.find(team => team.name === name);
+  assert.ok(created);
+  await page.route(teamsApi, async route => {
+    const response = await route.fetch();
+    assert.ok((await response.text()).includes(name));
+    held.resolve();
+    await resume.promise;
+    await route.fulfill({ response }).catch(() => {});
+  }, { times: 1 });
+  try {
+    await button(page, "チーム一覧で確認").click();
+    await held.promise;
+    const tab = await page.context().newPage();
+    const read = teamResponse(page, "GET");
+    await signIn(tab, "second");
+    const current = await (await read).json();
+    await page.bringToFront();
+    assert.notEqual(current.viewerEmployeeId, id);
+    assert.ok(!current.teams.some(t => t.teamId === created.teamId));
+    await page.evaluate(name => {
+      window.previousTeamShown = false;
+      new MutationObserver(() => {
+        if (document.body.innerText.includes(name)) window.previousTeamShown = true;
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    }, name);
+    resume.resolve();
+    await page.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+    const main = page.getByRole("main");
+    assert.ok(!(await main.innerText()).includes(name));
+    assert.equal(await page.evaluate(() => window.previousTeamShown), false);
+    assert.equal(await main.getByRole("status").count(), 0);
+    assert.equal(await createLink(page).isVisible(), current.permissions.canCreateTeam);
+    const links = await main.locator('a[href$="/board"]').evaluateAll(nodes => nodes.map(el => el.pathname));
+    assert.deepEqual(links.sort(), current.teams.map(t => "/teams/" + t.teamId + "/board").sort());
+  } finally { resume.resolve(); }
+}));
+
+scenario("チーム作成の再確認・初回確定後の再送が403でも本人に増えた同名チームを案内する", ctx => openCreation(ctx, async (page, id) => {
+  const name = "再送拒否" + crypto.randomUUID();
+  const old = await addNamedTeam(page, id, name);
+  await page.reload({ waitUntil: "networkidle" });
+  const sent = [];
+  let created;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    sent.push({ status: response.status(), key: route.request().headers()["idempotency-key"] });
+    if (sent.length === 1) {
+      created = (await response.json()).teamId;
+      return route.abort();
+    }
+    return route.fulfill({ response });
+  });
+  await teamField(page).fill(name);
+  await button(page, "作成する").click();
+  await button(page, "同じ内容で再試行").waitFor();
+  await changeCreationRight(ctx.api, id, false);
+  const read = teamResponse(page, "GET");
+  await button(page, "同じ内容で再試行").click();
+  const current = await (await read).json();
+  assert.equal(current.viewerEmployeeId, id);
+  assert.equal(current.permissions.canCreateTeam, false);
+  assert.ok(sent[0].key);
+  assert.deepEqual(sent, [{ status: 201, key: sent[0].key }, { status: 403, key: sent[0].key }]);
+  assert.deepEqual(current.teams.filter(t => t.name === name).map(t => t.teamId).sort(), [old, created].sort());
+  await button(page, "チーム一覧で確認").waitFor({ timeout: 4000 });
+  assert.equal(await button(page, "同じ内容で再試行").count(), 0);
+  await button(page, "チーム一覧で確認").click();
+  await page.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+  const text = await page.getByRole("main").getByRole("status").innerText();
+  assert.match(text, /作成結果は未確認.*同名のチームが2件/);
+  assert.ok(text.includes(created.slice(0, 8)) && !text.includes(old.slice(0, 8)));
+  assert.equal(sent.length, 2);
+}));
+
+scenario("チーム作成の再確認・移動先を開くリンクでも結果を一度だけ案内する", ctx => openCreation(ctx, async page => {
+  const name = "移動先" + crypto.randomUUID();
+  const held = Promise.withResolvers(), resume = Promise.withResolvers();
+  let posts = 0;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    await route.fetch();
+    return route.abort();
+  });
+  await teamField(page).fill(name);
+  await button(page, "作成する").click();
+  await button(page, "チーム一覧で確認").waitFor();
+  await page.route(teamsApi, async route => {
+    held.resolve();
+    await resume.promise;
+    await route.continue().catch(() => {});
+  }, { times: 1 });
+  try {
+    await button(page, "チーム一覧で確認").click();
+    await held.promise;
+    await page.getByRole("link", { name: "移動先を開く" }).click();
+  } finally { resume.resolve(); }
+  await page.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+  const main = page.getByRole("main");
+  assert.ok((await main.innerText()).includes(name));
+  assert.match(await main.innerText(), /作成結果は未確認.*送信前の一覧になかった/);
+  assert.equal(page.url(), base + "/");
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await main.getByRole("status").count(), 0);
+  assert.equal(posts, 1);
+}));
+
+for (const reason of ["権限解除", "一覧取得失敗"]) {
+  scenario("チーム作成の再確認・結果不明と" + reason + "が重なってもEscで一覧確認", ctx => openCreation(ctx, async (page, id) => {
+    let posts = 0;
+    if (reason === "権限解除") await changeCreationRight(ctx.api, id, false);
+    await page.route(teamsApi, route => {
+      if (route.request().method() === "POST") {
+        posts++;
+        return route.abort();
+      }
+      // 作成画面での確認だけを失敗させる。一覧へ移った後のGETは復旧済み。
+      return reason === "一覧取得失敗" && page.url().endsWith("/teams/new") ? route.abort() : route.continue();
+    });
+    await teamField(page).fill("未確認の入力" + crypto.randomUUID());
+    await button(page, "作成する").click();
+    await button(page, "チーム一覧で確認").waitFor();
+    assert.match(await page.getByRole("main").getByRole("alert").innerText(), reason === "権限解除" ? /再送できません/ : /チーム情報を確認できません/);
+    assert.equal(await button(page, "同じ内容で再試行").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.waitForURL(base + "/", { timeout: 4000 });
+    await page.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+    assert.match(await page.getByRole("main").innerText(), /作成結果は未確認.*処理中の可能性/);
+    assert.equal(posts, 1);
+  }));
+}
+
+// 新しい文書では最初の描画から監視する。移動完了後にフォーカスを戻すだけでは一瞬の誤表示を見落とす。
+function watchPreviousTeam(name) {
+  window.previousTeamShown = false;
+  new MutationObserver(() => {
+    if (document.body?.innerText.includes(name)) window.previousTeamShown = true;
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+}
+
+for (const action of ["作成成功", "キャンセル", "Esc"]) {
+  scenario("チーム作成の移動確認・" + action + "直後の社員交代で前の画面を出さない", ctx => openCreation(ctx, async (page, id) => {
+    const board = action === "作成成功";
+    const name = "交代前の所属" + crypto.randomUUID();
+    if (!board) await addNamedTeam(page, id, name);
+    await teamField(page).fill(board ? name : "取り消す下書き");
+    const path = url => board ? /^\/api\/teams\/[^/]+\/board$/.test(url.pathname) : url.href === teamsApi;
+    const held = Promise.withResolvers(), resume = Promise.withResolvers();
+    let posts = 0;
+    page.on("request", req => { if (req.url() === teamsApi && req.method() === "POST") posts++; });
+    await page.addInitScript(watchPreviousTeam, name);
+    await page.route(path, async route => {
+      const response = await route.fetch();
+      held.resolve({ status: response.status(), containsName: (await response.text()).includes(name) });
+      await resume.promise;
+      await route.fulfill({ response }).catch(() => {});
+    }, { times: 1 });
+    try {
+      if (action === "Esc") await page.keyboard.press("Escape");
+      else await button(page, board ? "作成する" : action).click({ noWaitAfter: true });
+      assert.deepEqual(await held.promise, { status: 200, containsName: true });
+      const previous = await (await page.request.get(teamsApi)).json();
+      const team = previous.teams.find(t => t.name === name);
+      assert.equal(team?.role, "leader");
+      const tab = await page.context().newPage();
+      await signIn(tab, "second");
+      const current = await (await page.request.get(teamsApi)).json();
+      assert.notEqual(current.viewerEmployeeId, id);
+      assert.ok(!current.teams.some(t => t.teamId === team.teamId));
+      await page.bringToFront();
+      resume.resolve();
+      await page.waitForURL(board ? base + "/teams/" + team.teamId + "/board" : base + "/");
+      const main = page.getByRole("main");
+      await main.getByRole("heading", { level: 1 }).waitFor();
+      assert.equal(await page.evaluate(() => window.previousTeamShown), false, "交代前のチーム名が表示された");
+      assert.ok(!(await main.innerText()).includes(name));
+      assert.equal(posts, board ? 1 : 0);
+      if (board) {
+        assert.equal(await main.getByRole("heading", { level: 1 }).innerText(), "チームが見つかりません");
+        assert.equal(await main.getByRole("link", { name: "チーム設定" }).count(), 0);
+        assert.equal(await button(page, "＋ 新規起票").count(), 0);
+      } else {
+        const links = await main.locator('a[href$="/board"]').evaluateAll(nodes => nodes.map(el => el.pathname));
+        assert.deepEqual(links.sort(), current.teams.map(t => "/teams/" + t.teamId + "/board").sort());
+        assert.equal(await createLink(page).isVisible(), current.permissions.canCreateTeam);
+      }
+    } finally { resume.resolve(); }
+  }));
+}
+
+for (const [width, height, stored] of [[768, 500, false], [1280, 480, true]]) {
+  scenario("チーム作成の移動確認・初回の連打で一覧へ移動しない " + width, ctx => openCreation(ctx, async page => {
+    await page.setViewportSize({ width, height });
+    const name = "連続操作" + crypto.randomUUID();
+    const keys = [];
+    let listRequests = 0;
+    page.on("request", r => { if (new URL(r.url()).pathname === "/") listRequests++; });
+    page.on("framenavigated", frame => {
+      if (frame === page.mainFrame() && frame.url() === base + "/") listRequests++;
+    });
+    await page.route(teamsApi, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1 && !stored) return route.fulfill({ status: 503 });
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      if (keys.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+    await teamField(page).fill(name);
+    const ready = teamResponse(page, "GET");
+    await button(page, "作成する").dblclick({ delay: 120 });
+    assert.equal((await ready).status(), 200);
+    const retry = button(page, "同じ内容で再試行");
+    await retry.or(page.getByRole("heading", { name: "チーム一覧", exact: true })).waitFor();
+    assert.equal(listRequests, 0, "2回目のクリックで一覧を開いた");
+    assert.equal(page.url(), base + "/teams/new");
+    assert.ok(await retry.isVisible());
+    assert.equal(await teamField(page).inputValue(), name);
+    assert.equal(keys.length, 1);
+    assert.ok(keys[0]);
+    const matches = async () => (await (await page.request.get(teamsApi)).json()).teams.filter(t => t.name === name);
+    assert.equal((await matches()).length, stored ? 1 : 0);
+    if (stored) {
+      await button(page, "チーム一覧で確認").click();
+      await page.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+      assert.match(await page.getByRole("main").getByRole("status").innerText(), /送信前の一覧になかった/);
+      assert.equal(keys.length, 1);
+    } else {
+      await retry.click();
+      await page.waitForURL(/\/teams\/[^/]+\/board$/);
+      assert.deepEqual(keys, [keys[0], keys[0]]);
+    }
+    assert.equal((await matches()).length, 1);
+  }));
+}
+
+scenario("チーム作成の移動確認・入力拒否の直後に訂正した名前で送信できる", ctx => openCreation(ctx, async page => {
+  // 連打を防ぐ時間内でも、明示的な訂正後は新しい操作として受け付ける。
+  const before = "修正前" + crypto.randomUUID();
+  const after = "修正後" + crypto.randomUUID();
+  const sent = [];
+  await page.route(teamsApi, async route => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.continue();
+    sent.push({ name: request.postDataJSON().name, key: request.headers()["idempotency-key"] });
+    if (sent.length === 1) return route.fulfill({ status: 400 });
+    return route.continue();
+  });
+  const field = teamField(page);
+  await field.fill(before);
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 1000);
+  await field.press("Enter");
+  const submit = button(page, "作成する");
+  await page.getByRole("main").getByRole("alert").waitFor();
+  assert.ok(await submit.isDisabled());
+  await field.press("Enter");
+  await field.fill(after);
+  assert.ok(await submit.isEnabled());
+  const posted = teamResponse(page, "POST");
+  await field.press("Enter");
+  await page.clock.resume();
+  assert.equal((await posted).status(), 201);
+  assert.deepEqual(sent.map(item => item.name), [before, after]);
+  assert.ok(sent[0].key && sent[1].key && sent[0].key !== sent[1].key);
+  await page.getByRole("heading", { name: after, exact: true }).waitFor();
+  const { teams } = await (await page.request.get(teamsApi)).json();
+  assert.deepEqual(teams.filter(t => t.name === before || t.name === after).map(t => t.name), [after]);
+}));
+
+// 文書そのものは取得可能なまま、表示に必要な読み取りだけを失敗させる。
+// 旧実装では再取得の失敗ごとに文書が開き直されるため、障害は2回までに制限する。
+for (const mode of ["一覧", "ボード", "同名の結果確認"]) {
+  scenario("チーム作成の表示前の取得障害・" + mode + "を手動で再試行する", ctx => openCreation(ctx, async (page, id) => {
+    const board = mode === "ボード", review = mode === "同名の結果確認";
+    const name = "手動再試行" + crypto.randomUUID();
+    if (!board) await addNamedTeam(page, id, name);
+    const keys = [];
+    let created;
+    await page.route(teamsApi, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      created = (await response.json()).teamId;
+      if (review) return route.abort();
+      await route.fulfill({ response });
+    });
+    if (board || review) await teamField(page).fill(name);
+    if (review) {
+      await button(page, "作成する").click();
+      await button(page, "チーム一覧で確認").waitFor();
+    }
+
+    let documents = 0, reads = 0, navigations = 0;
+    const target = path => board ? path.endsWith("/board") : path === "/";
+    const held = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route(url => target(url.pathname) || (board ? false : url.pathname === "/api/teams"), async route => {
+      const req = route.request();
+      if (req.isNavigationRequest()) {
+        documents++;
+        return route.continue();
+      }
+      if (req.method() !== "GET") return route.fallback();
+      if (req.headers().rsc === "1") {
+        if (review && ++navigations === 1) return route.continue();
+      } else if (!new URL(req.url()).pathname.startsWith("/api/")) return route.continue();
+      reads++;
+      if (reads === 1) return route.fulfill({ status: 503, body: "unavailable" });
+      if (reads === 2) {
+        held.resolve();
+        await release.promise;
+        return route.abort();
+      }
+      return route.continue();
+    });
+    const retry = button(page, "再試行");
+    const main = page.getByRole("main");
+    const title = main.getByRole("heading", { name: board ? name : "チーム一覧", exact: true });
+    try {
+      if (review) await page.keyboard.press("Escape");
+      else await button(page, board ? "作成する" : "キャンセル").click({ noWaitAfter: true });
+      await Promise.race([retry.waitFor(), held.promise]);
+      assert.equal(reads, 1, "操作前に再取得が繰り返された");
+      assert.equal(documents, review ? 0 : 1);
+      assert.ok(!(await main.innerText()).includes(name));
+      assert.equal(await main.getByRole("link").count(), 0);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await retry.dblclick();
+      await held.promise;
+      assert.equal(reads, 2);
+      assert.ok(!(await retry.isVisible()));
+      release.resolve();
+      await retry.waitFor();
+      assert.equal(reads, 2);
+      assert.ok(!(await main.innerText()).includes(name));
+      await retry.click();
+      await title.waitFor();
+      assert.equal(reads, 3);
+      assert.equal(documents, review ? 0 : 1);
+      assert.ok((await main.innerText()).includes(name));
+      if (review) {
+        const notice = await main.getByRole("status").innerText();
+        assert.match(notice, /同名のチームが2件/);
+        assert.ok(notice.includes(created.slice(0, 8)));
+        await page.reload({ waitUntil: "networkidle" });
+        await title.waitFor();
+        assert.equal(await main.getByRole("status").count(), 0);
+      }
+      const { teams } = await (await page.request.get(teamsApi)).json();
+      assert.equal(teams.filter(t => t.name === name).length, review ? 2 : 1);
+      assert.equal(keys.length, board || review ? 1 : 0);
+      if (keys.length) assert.ok(keys[0]);
+    } finally { release.resolve(); }
+  }));
+}
+
+scenario("チーム作成の表示前の取得障害・本人の再試行まで起票の入力と添付を隠す", async ({ page, dialog, root }) => {
+  await button(page, "＋ 新規起票").click();
+  const title = dialog.locator("[name=title]");
+  await title.fill("一時障害前の入力");
+  await dialog.locator("[name=attachments]").setInputFiles(sample);
+  let calls = 0;
+  await page.route(root + "/board", route => {
+    calls++;
+    if (calls <= 2) return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  const retry = button(page, "再試行");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await retry.waitFor();
+  assert.equal(await page.locator("dialog:modal").count(), 0);
+  assert.equal(await title.isVisible(), false);
+  assert.equal(await button(page, "＋ 新規起票").count(), 0);
+  await retry.dblclick({ delay: 120 });
+  await retry.or(button(page, "＋ 新規起票")).waitFor();
+  assert.equal(calls, 2);
+  await retry.press("Enter");
+  await title.waitFor();
+  assert.equal(await title.inputValue(), "一時障害前の入力");
+  assert.deepEqual(await dialog.locator("[name=attachments]").evaluate(el => Array.from(el.files, f => f.name)), [sample.name]);
+  assert.equal(calls, 3);
+  await button(dialog, "キャンセル").click();
+});
+
+scenario("チーム作成の表示前の取得障害・再試行中に社員が交代したら古い案内を捨てる", ctx => openCreation(ctx, async (page, id) => {
+  const name = "交代する社員" + crypto.randomUUID();
+  let posts = 0;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() === "GET") return route.continue();
+    posts++;
+    assert.equal((await route.fetch()).status(), 201);
+    await route.abort();
+  });
+  await teamField(page).fill(name);
+  await button(page, "作成する").click();
+  await button(page, "チーム一覧で確認").waitFor();
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  let reads = 0;
+  await page.route(teamsApi, async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    reads++;
+    if (reads === 1) return route.abort();
+    if (reads > 2) return route.continue();
+    const response = await route.fetch();
+    held.resolve((await response.text()).includes(name));
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await button(page, "チーム一覧で確認").click();
+    await button(page, "再試行").waitFor();
+    await page.evaluate(watchPreviousTeam, name);
+    await button(page, "再試行").click();
+    assert.ok(await held.promise);
+    const tab = await page.context().newPage();
+    const current = teamResponse(page, "GET");
+    await signIn(tab, "second");
+    assert.notEqual((await (await current).json()).viewerEmployeeId, id);
+    release.resolve();
+    await page.bringToFront();
+    const main = page.getByRole("main");
+    await main.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+    assert.equal(await main.getByRole("status").count(), 0);
+    assert.equal(await page.evaluate(() => window.previousTeamShown), false);
+    assert.equal(posts, 1);
+  } finally { release.resolve(); }
+}));
+
+// 一覧が正常に読めても、開いたままの詳細の権限・候補は別の応答で決まる。
+async function recoveryItem(ctx, source, page = ctx.page) {
+  const { root, api, create, board } = ctx;
+  const title = "再表示の確認" + crypto.randomUUID();
+  let id;
+  if (source === "requests") {
+    const applicant = await ctx.member("two");
+    const result = await applicant.request.post(root + "/tickets", {
+      headers: { "Idempotency-Key": crypto.randomUUID() }, multipart: { title, expectedMode: "request" },
+    });
+    assert.equal(result.status(), 201);
+    id = (await result.json()).ticket.id;
+  } else {
+    id = await create(title);
+    if (source !== "board") {
+      const archived = source === "archived";
+      const result = await api.patch(root + "/tickets/" + id + (archived ? "/archive" : "/status"), {
+        data: archived ? { action: "archive", expectedArchivedAt: null }
+          : { expectedWorkStatus: "todo", expectedAssigneeEmployeeId: null, workStatus: "done" },
+      });
+      assert.equal(result.status(), 200);
+    }
+  }
+  const location = board.replace(/board$/, source);
+  const list = root + (source === "board" || source === "requests" ? "/" : "/tickets/") + source;
+  const detail = root + (source === "requests" ? "/requests/" : "/tickets/") + id;
+  await page.goto(location, { waitUntil: "networkidle" });
+  const card = button(page, title);
+  await card.waitFor();
+  return { id, card, location, list, detail, title };
+}
+
+for (const action of ["起票", "詳細", "ドラッグ", "申請承認"]) {
+  scenario("一覧と詳細の復帰・再ログイン後に旧401を受け取る " + action, async ctx => {
+    const { page, dialog, root } = ctx;
+    const approval = action === "申請承認";
+    if (approval) await updateSettings(ctx, { creationMode: "approval_required" });
+    const row = await recoveryItem(ctx, approval ? "requests" : "board");
+    const target = action === "起票" ? root + "/tickets" : approval ? row.detail : row.detail + "/status";
+    if (action === "起票") {
+      await button(page, "＋ 新規起票").click();
+      await dialog.locator("[name=title]").fill("失効前の起票");
+    } else if (action !== "ドラッグ") {
+      await row.card.click();
+      await button(dialog, approval ? "承認する" : "作業中").waitFor();
+    }
+
+    const denied = Promise.withResolvers(), release = Promise.withResolvers();
+    const checked = Promise.withResolvers(), resume = Promise.withResolvers();
+    let writes = 0;
+    await page.route(target, async route => {
+      if (route.request().method() === "GET") return route.continue();
+      writes++;
+      const response = await route.fetch();
+      denied.resolve(response.status());
+      await release.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    await page.route(row.list, async route => {
+      const response = await route.fetch();
+      checked.resolve(response.status());
+      await resume.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      await page.context().clearCookies();
+      const received = page.waitForResponse(r => r.url() === target && r.status() === 401);
+      if (action === "ドラッグ") {
+        // 複数行あるとスクロール直後のドラッグ開始位置が隣のカードにずれることがある。
+        const article = page.getByRole("article").filter({ has: row.card });
+        await article.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        assert.equal(await row.card.getAttribute("data-ticket-id"), row.id);
+        const from = await article.boundingBox();
+        const to = await page.locator('section[aria-label="作業中"]').boundingBox();
+        assert.ok(from && to);
+        // 長い列の中心まで画面をスクロールせず、同じ高さで隣の列に移動する。
+        const y = from.y + from.height / 2;
+        await page.mouse.move(from.x + from.width / 2, y);
+        await page.mouse.down();
+        await page.mouse.move(to.x + to.width / 2, y, { steps: 12 });
+        await page.mouse.up();
+      } else {
+        await button(dialog, action === "起票" ? "起票" : approval ? "承認する" : "作業中").click();
+      }
+      assert.equal(await Promise.race([denied.promise, received]), 401);
+      const tab = await page.context().newPage();
+      await signIn(tab, "leader");
+      const waitForCheck = action === "起票" || action === "ドラッグ";
+      // 確認完了後と、確認より先に古い拒否が届く順番の両方を試す。
+      assert.equal(await checked.promise, 200);
+      if (waitForCheck) {
+        resume.resolve();
+        await page.getByRole("status").filter({ hasText: "最新の情報を読み込み中" }).waitFor({ state: "hidden" });
+      }
+      release.resolve();
+      await received;
+      resume.resolve();
+      // 応答受信だけでは画面遷移がまだ始まっていない。操作終了かログイン画面の描画まで待つ。
+      const ended = page.getByText("ログイン状態の再確認に伴い、前の操作を終了しました。", { exact: true });
+      await ended.or(page.getByRole("heading", { name: "社員ログイン" })).first().waitFor();
+      assert.equal(await ended.isVisible(), true, "古い401でログインに戻った");
+      assert.equal(page.url(), row.location);
+      assert.equal((await tab.request.get(row.list)).status(), 200);
+      assert.equal(writes, 1);
+      if (action === "起票") assert.equal(await dialog.count(), 0);
+    } finally {
+      resume.resolve();
+      release.resolve();
+    }
+  });
+}
+
+for (const source of ["board", "completed", "archived", "requests"]) {
+  scenario("一覧と詳細の復帰・一般メンバーのまま権限を解除 " + source, async ctx => {
+    const user = await ctx.member();
+    const employeeId = (await (await user.request.get(ctx.root + "/board")).json()).team.viewerEmployeeId;
+    const approval = source === "requests", archive = source === "archived";
+    const code = approval ? "assign" : archive ? "archive" : "edit";
+    const rules = approval ? { approvalScope: "all_members", creationMode: "approval_required" } : { editScope: "selected_members" };
+    const set = granted => updateSettings(ctx, rules, [{ employeeId, code, granted }]);
+    await set(true);
+    const row = await recoveryItem(ctx, source, user);
+    await row.card.click();
+    const dialog = panel(user);
+    const control = approval ? dialog.locator("select") : button(dialog, archive ? "アーカイブを解除する" : "編集");
+    await control.waitFor();
+    if (source === "board") {
+      await control.click();
+      await dialog.locator("input[name=title]").fill("権限解除前の入力");
+    }
+    await set(false);
+    const current = await (await user.request.get(row.detail)).json();
+    assert.equal(approval ? current.request.assigneeOptions.length > 0 :
+      archive ? current.ticket.canArchive : current.ticket.canEdit, false);
+    let reads = 0;
+    await user.route(row.detail, route => { reads++; return route.continue(); });
+    const refresh = user.waitForResponse(r => r.url() === row.list);
+    await user.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await (await refresh).finished();
+    await user.waitForLoadState("networkidle");
+    await dialog.waitFor();
+    assert.equal(await control.isVisible(), false, "解除した操作が残っている");
+    assert.equal(await button(dialog, "保存する").isVisible(), false);
+    assert.equal(reads, 1);
+  });
+}
+
+for (const source of ["completed", "archived", "requests"]) {
+  scenario("一覧と詳細の復帰・一覧だけの503で操作と入力を保つ " + source, async ctx => {
+    const { page, dialog } = ctx;
+    const approval = source === "requests", archive = source === "archived";
+    if (approval) await updateSettings(ctx, { creationMode: "approval_required" });
+    const row = await recoveryItem(ctx, source);
+    await row.card.click();
+    const action = button(dialog, archive ? "アーカイブを解除する" : approval ? "差し戻す" : "編集");
+    await action.waitFor();
+    const field = dialog.locator(approval ? "[name=reason]" : "input[name=title]");
+    if (!archive) {
+      await action.click();
+      await field.fill("保存前の入力内容");
+      await selectDraft(field);
+    }
+    let docs = 0, reads = 0, writes = 0;
+    const navigated = Promise.withResolvers();
+    page.on("request", req => {
+      if (req.isNavigationRequest()) { docs++; navigated.resolve(); }
+      if (req.method() !== "GET") writes++;
+    });
+    await page.route(row.list, r => {
+      if (r.request().isNavigationRequest()) return r.continue();
+      reads++;
+      return reads === 1 ? r.fulfill({ status: 503 }) : r.continue();
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const retry = button(page, "再試行");
+    await Promise.race([retry.waitFor(), navigated.promise]);
+    assert.equal(docs, 0, "一覧取得失敗で文書を開き直した");
+    assert.equal(await dialog.count(), 0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await retry.click();
+    await dialog.waitFor();
+    if (archive) await action.waitFor();
+    else await checkDraft(field, "保存前の入力内容");
+    assert.deepEqual({ docs, reads, writes }, { docs: 0, reads: 2, writes: 0 });
+  });
+}
+
+for (const source of ["board", "requests"]) {
+  scenario("一覧と詳細の復帰・保存直後の取得失敗でも保存済みを明示 " + source, async ctx => {
+    const { page, dialog, root } = ctx;
+    const approval = source === "requests";
+    if (approval) await updateSettings(ctx, { creationMode: "approval_required" });
+    const row = await recoveryItem(ctx, source);
+    const title = "登録済みの確認" + crypto.randomUUID();
+    if (approval) {
+      await row.card.click();
+      await button(dialog, "承認する").waitFor();
+    } else {
+      await button(page, "＋ 新規起票").click();
+      await dialog.locator("input[name=title]").fill(title);
+    }
+    const target = approval ? row.detail : root + "/tickets";
+    let writes = 0, reads = 0;
+    await page.route(target, async route => {
+      if (route.request().method() === "GET") return route.continue();
+      writes++;
+      const response = await route.fetch();
+      assert.equal(response.status(), approval ? 200 : 201);
+      return approval ? route.fulfill({ status: 204 }) : route.fulfill({ response });
+    });
+    const nav = Promise.withResolvers();
+    page.on("request", req => { if (req.isNavigationRequest()) nav.resolve(); });
+    await page.route(row.list, route => {
+      if (route.request().isNavigationRequest()) return route.continue();
+      return ++reads <= 2 ? route.fulfill({ status: 503 }) : route.continue();
+    });
+    await button(dialog, approval ? "承認する" : "起票").click();
+    const retry = button(page, "再試行");
+    await Promise.race([nav.promise, retry.waitFor()]);
+    for (let i = 1; i <= 2; i++) {
+      assert.equal(await retry.isVisible(), true);
+      assert.match(await page.locator("main:visible").innerText(), /保存済み|保存しました/);
+      assert.equal(reads, i);
+      await retry.click();
+      if (i === 1) await retry.waitFor();
+    }
+    if (approval) {
+      await dialog.waitFor();
+      assert.equal((await ctx.get("/requests/" + row.id)).request.status, "approved");
+    } else {
+      await button(page, title).waitFor();
+      const tickets = (await ctx.get("/board")).columns.flatMap(c => c.tickets);
+      assert.equal(tickets.filter(t => t.title === title).length, 1);
+    }
+    assert.deepEqual([writes, reads], [1, 3]);
+  });
+}
+
+scenario("一覧と詳細の復帰・詳細だけが失敗しても編集開始時の比較元と入力を残す", async ctx => {
+  const { page, api, dialog } = ctx;
+  const row = await recoveryItem(ctx, "board");
+  await row.card.click();
+  await button(dialog, "編集").click();
+  const field = dialog.locator("input[name=title]");
+  await field.fill("編集中の修正");
+  await selectDraft(field);
+  const changed = await api.patch(row.detail, { data: {
+    expected: { title: row.title, description: null, dueDate: null },
+    changes: { title: "別の社員の変更", description: null, dueDate: null },
+  } });
+  assert.equal(changed.status(), 200);
+  let reads = 0;
+  await page.route(row.detail, route => {
+    if (route.request().method() === "GET" && ++reads === 1) return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const retry = button(page, "再試行");
+  await retry.waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.getByText(/保存しました/).count(), 0);
+  await retry.click();
+  await field.waitFor();
+  await checkDraft(field, "編集中の修正");
+  assert.equal(reads, 2);
+  const save = page.waitForResponse(r => r.url() === row.detail && r.request().method() === "PATCH");
+  await button(dialog, "保存する").click();
+  assert.equal((await save).status(), 409);
+  await dialog.getByText("保存されなかった入力内容").waitFor();
+  assert.equal((await ctx.detail(row.id)).title, "別の社員の変更");
+});
+
+scenario("一覧と詳細の復帰・社員交代後の取得障害中に前の人の起票結果を表示しない", async ctx => {
+  const { page, dialog, root } = ctx;
+  const row = await recoveryItem(ctx, "board");
+  const target = root + "/tickets";
+  const title = "前の人の起票" + crypto.randomUUID();
+  await button(page, "＋ 新規起票").click();
+  await dialog.locator("input[name=title]").fill(title);
+  const saved = Promise.withResolvers(), release = Promise.withResolvers();
+  let writes = 0, reads = 0;
+  await page.route(target, async route => {
+    writes++;
+    const response = await route.fetch();
+    saved.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await page.route(row.list, route => ++reads === 1 ? route.fulfill({ status: 503 }) : route.continue());
+  try {
+    const received = page.waitForResponse(r => r.url() === target && r.status() === 201);
+    await button(dialog, "起票").click();
+    assert.equal(await saved.promise, 201);
+    const tab = await page.context().newPage();
+    await signIn(tab, "one");
+    const retry = button(page, "再試行");
+    await retry.waitFor();
+    release.resolve();
+    await (await received).finished();
+    await page.waitForLoadState("networkidle");
+    assert.doesNotMatch(await page.locator("body").innerText(), /保存しました|保存済み|起票しました/);
+    await retry.click();
+    await button(page, title).waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /保存しました|保存済み|起票しました/);
+    assert.deepEqual({ writes, reads }, { writes: 1, reads: 2 });
+  } finally {
+    release.resolve();
+  }
+});
+
+scenario("一覧と詳細の復帰・権限解除を確認後に届く保存成功で編集権限を戻さない", async ctx => {
+  const user = await ctx.member();
+  const employeeId = (await (await user.request.get(ctx.root + "/board")).json()).team.viewerEmployeeId;
+  const grant = granted => updateSettings(ctx, { editScope: "selected_members" }, [{ employeeId, code: "edit", granted }]);
+  await grant(true);
+  const row = await recoveryItem(ctx, "board", user);
+  await row.card.click();
+  const dialog = panel(user);
+  const edit = button(dialog, "編集");
+  await edit.click();
+  const title = "保存後に権限解除" + crypto.randomUUID();
+  await dialog.locator("input[name=title]").fill(title);
+  const saved = Promise.withResolvers(), release = Promise.withResolvers();
+  let writes = 0;
+  await user.route(row.detail, async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    writes++;
+    const response = await route.fetch();
+    saved.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await button(dialog, "保存する").click();
+    assert.equal(await saved.promise, 200);
+    await grant(false);
+    const verified = user.waitForResponse(r => r.url() === row.detail && r.request().method() === "GET");
+    await user.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal((await (await verified).json()).ticket.canEdit, false);
+    await dialog.waitFor();
+    const updated = user.waitForResponse(r => r.url() === row.list);
+    release.resolve();
+    await (await updated).finished();
+    await user.waitForLoadState("networkidle");
+    await dialog.waitFor();
+    assert.equal(await edit.isVisible(), false, "遅れた保存応答で編集ボタンが戻った");
+    assert.equal(await button(dialog, "保存する").isVisible(), false);
+    assert.equal((await ctx.detail(row.id)).title, title);
+    assert.equal(writes, 1);
+  } finally {
+    release.resolve();
+  }
+});
+
+scenario("一覧と詳細の復帰・編集中に別の社員がアーカイブしたら解除後に入力を復元できる", async ctx => {
+  const user = await ctx.member();
+  await updateSettings(ctx, { editScope: "all_members" });
+  const row = await recoveryItem(ctx, "board", user);
+  const dialog = panel(user);
+  await row.card.click();
+  await button(dialog, "編集").click();
+  const values = { title: "入力中のタイトル", description: "書きかけの説明", dueDate: "2028-02-29" };
+  const field = name => dialog.locator('[name="' + name + '"]');
+  for (const [name, value] of Object.entries(values)) await field(name).fill(value);
+  let writes = 0;
+  user.on("request", r => { if (r.method() !== "GET") writes++; });
+  async function change(data) {
+    const result = await ctx.api.patch(row.detail + "/archive", { data });
+    assert.equal(result.status(), 200);
+    const checked = user.waitForResponse(r => r.url() === row.detail);
+    await user.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await (await checked).finished();
+    await dialog.waitFor();
+    return (await result.json()).ticket.archivedAt;
+  }
+  const archivedAt = await change({ action: "archive", expectedArchivedAt: null });
+  assert.equal(await button(dialog, "保存する").count(), 0);
+  const summary = dialog.getByText("保存されなかった入力内容");
+  assert.equal(await summary.count(), 1, "編集中の入力内容が消えた");
+  await summary.click();
+  const restore = button(dialog, "入力を復元して編集");
+  assert.equal(await restore.count(), 0);
+  await change({ action: "restore", expectedArchivedAt: archivedAt });
+  await restore.click();
+  for (const [name, value] of Object.entries(values)) assert.equal(await field(name).inputValue(), value);
+  assert.equal(writes, 0);
+  assert.equal((await ctx.detail(row.id)).title, row.title);
 });

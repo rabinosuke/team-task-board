@@ -229,6 +229,30 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
+  test("チーム作成はボードAPIだけが権限を確保し、会社・名前と操作の照合列だけを登録できる", async () => {
+    const { rows } = await getDb().$client.query(`
+      SELECT role, relname, action, array_agg(attname::text ORDER BY attname) AS cols
+      FROM pg_attribute JOIN pg_class ON attrelid = oid
+      CROSS JOIN unnest(ARRAY['test_app', 'task_board_api']) AS role
+      CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) AS action
+      WHERE attnum > 0 AND NOT attisdropped
+        AND (attrelid = 'public.team_creation_ops'::regclass OR
+          (attrelid = 'public.teams'::regclass AND action = 'INSERT'))
+        AND has_column_privilege(role, attrelid, attnum, action)
+      GROUP BY role, relname, action ORDER BY relname, action
+    `);
+    const cols = ["company_id", "employee_id", "operation_id", "team_id"];
+    expect(rows).toEqual([
+      ...["INSERT", "SELECT"].map(action => ({ role: "task_board_api", relname: "team_creation_ops", action, cols })),
+      { role: "task_board_api", relname: "teams", action: "INSERT", cols: ["company_id", "name"] },
+    ]);
+    const locks = await getDb().$client.query(`
+      SELECT role FROM unnest(ARRAY['test_app', 'task_board_api']) AS role
+      WHERE has_function_privilege(role, 'public.lock_team_creation_grant(uuid,uuid)', 'EXECUTE')
+    `);
+    expect(locks.rows).toEqual([{ role: "task_board_api" }]);
+  });
+
   // チームテーブルの更新権限を確認する。
   test("ボードAPIで更新できるチームの列は採番・設定・設定の版だけ", async () => {
 
@@ -264,6 +288,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
           'team_memberships',
           'admin_events',
           'team_creation_grants',
+          'team_creation_ops',
           'team_member_permissions',
           'tickets',
           'ticket_events',

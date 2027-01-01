@@ -1,12 +1,6 @@
 import "server-only";
 import { readMembers } from "@team-task-board/board-contracts/members";
 import { readSettings } from "@team-task-board/board-contracts/settings";
-import { readRequests, type RequestsResponse } from "@team-task-board/board-contracts/requests";
-import { readTeams, type TeamListResponse } from "@team-task-board/board-contracts/teams";
-import {
-  readArchivedTickets, readBoard, readCompletedTickets,
-  type ArchivedTicketsResponse, type BoardResponse, type CompletedTicketsResponse,
-} from "@team-task-board/board-contracts/tickets";
 import { fetchBoardWithSession } from "./fetch-with-session";
 
 const TEAMS_PATH = "/api/teams";
@@ -20,44 +14,6 @@ async function readResponse<T>(response: Response | null, parse: (body: unknown)
     console.error("ボードAPIの応答を読み取れませんでした。", error);
     return null;
   }
-}
-
-// 所属が0件でも、社員管理やチーム作成の権限を画面へ渡す。
-export async function getTeams(): Promise<TeamListResponse | null> {
-  const response = await fetchBoardWithSession(TEAMS_PATH);
-  return readResponse(response, readTeams);
-}
-
-// 同じチームの画面では、未所属などの404と一時的な取得失敗を区別する。
-async function getTeamView<T extends BoardResponse | CompletedTicketsResponse | ArchivedTicketsResponse | RequestsResponse>(
-  teamId: string,
-  path: "board" | "requests" | "tickets/completed" | "tickets/archived",
-  parse: (body: unknown) => T,
-): Promise<T | "not-found" | null> {
-  const response = await fetchBoardWithSession(
-    `${TEAMS_PATH}/${encodeURIComponent(teamId)}/${path}`,
-  );
-  if (response?.status === 404) return "not-found";
-  const result = await readResponse(response, parse);
-  return result?.team.teamId === teamId.toLowerCase() ? result : null;
-}
-
-// チーム名・役割と列ごとのチケットを1回で取得する。チーム詳細は別に呼ばない。
-export function getBoard(teamId: string) {
-  return getTeamView(teamId, "board", readBoard);
-}
-
-// 期間制限のない完了一覧は、開いたときだけ取得する。
-export function getCompletedTickets(teamId: string) {
-  return getTeamView(teamId, "tickets/completed", readCompletedTickets);
-}
-
-export function getRequests(teamId: string) {
-  return getTeamView(teamId, "requests", readRequests);
-}
-
-export function getArchivedTickets(teamId: string) {
-  return getTeamView(teamId, "tickets/archived", readArchivedTickets);
 }
 
 async function getAdminPage<T>(teamId: string, page: "settings" | "members", parse: (body: unknown, id: string) => T) {

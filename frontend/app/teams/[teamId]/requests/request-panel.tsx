@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
+import { previousActionEnded, useOpenDetail, useTeamAccess } from "../../team-access";
 import type { Decision, RequestDetail } from "@team-task-board/board-contracts/requests";
 import TicketAttachments from "../board/ticket-attachments";
 import TicketTime from "../board/ticket-time";
@@ -21,6 +22,8 @@ type Props = { viewerEmployeeId: string; teamId: string; id: string; onClose: ()
 export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: Props) {
   const router = useRouter();
   const dialog = useTeamDialog(true);
+  const { reload, checkpoint } = useTeamAccess();
+  const [operation, setOperation] = useState(0);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -36,60 +39,66 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
   const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
   const reason = detail?.events.findLast(event => event.eventType === detail.status)?.reason;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    requestDetail(teamId, id, signal).then(result => {
-      if (signal.aborted) return;
-      if (result.detail) {
-        setDetail(result.detail);
-        setSavedWithoutDetail(false);
-      }
-      else if (result.status === 401) router.replace("/login");
-      else {
-        setNotice({ error: true, message: result.message });
-        if (result.status === 404) router.refresh();
-      }
-    }).catch(() => {
-      if (!signal.aborted) setNotice({ error: true, message: "申請を読み込めませんでした。" });
-    });
-    return () => controller.abort();
-  }, [attempt, id, teamId, router]);
+  useOpenDetail(id, attempt, async (signal, verifying) => {
+    const result = await requestDetail(teamId, id, signal);
+    if (signal.aborted) return;
+    if (result.detail) {
+      setDetail(result.detail);
+      setSavedWithoutDetail(false);
+      if (!result.detail.mine || result.detail.status !== "returned") setDraft(null);
+      if (verifying && savedWithoutDetail) setNotice({ error: false, message: "保存しました。" });
+    } else if (result.status === 401) {
+      return "expired";
+    } else {
+      if (verifying && result.status !== 403 && result.status !== 404) throw new Error(result.message);
+      setDetail(null);
+      setDraft(null);
+      setNotice({ error: true, message: result.message });
+      if (!verifying && result.status === 404) void reload();
+    }
+  }, () => setNotice({ error: true, message: "申請を読み込めませんでした。" }));
 
   function unavailable() {
     // 申請・添付の閲覧権限が変わった場合は、前に取得した内容を画面に残さない。
     setDetail(null);
     setNotice({ error: true, message: "申請または添付資料を表示できなくなりました。" });
-    router.refresh();
+    void reload();
   }
 
   async function save(input: Decision | FormData, action: keyof typeof saved) {
     if (saving || !dialog.current?.open) return;
+    const sameLogin = checkpoint();
     setSaving(true);
     setNotice(null);
     try {
       const result = await requestDetail(teamId, id, input);
       // 再確認による一時的な非表示では保存結果を破棄しない。
       if (!dialog.current) return;
+      if ((result.status === 401 || result.status === 403) && !sameLogin()) {
+        setOperation(n => n + 1);
+        setDraft(null);
+        setNotice({ error: true, message: previousActionEnded });
+        return;
+      }
       if (result.status === 204) {
         setDraft(null);
         setSavedWithoutDetail(true);
         setDetail(null);
         setNotice({ error: false, message: "保存しました。最新の申請を再読み込みしてください。" });
-        router.refresh();
+        void reload("saved", sameLogin);
       } else if (result.detail) {
         setDraft(result.status === 409 && input instanceof FormData ? input : null);
-        setDetail(result.detail);
+        if (sameLogin()) setDetail(result.detail);
         setNotice(result.status === 409
           ? { error: true, message: "申請が更新されています。最新の内容を確認してください。" }
           : { error: false, message: saved[action] });
-        router.refresh();
+        void reload(result.status === 200 ? "saved" : "update", sameLogin);
       } else if (result.status === 401) {
         router.replace("/login");
       } else {
         if (result.status === 403 || result.status === 404) {
           setDetail(null);
-          router.refresh();
+          void reload();
         }
         setNotice({ error: true, message: result.message });
       }
@@ -159,7 +168,7 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
               <p>削除予定　{draft.getAll("remove").length}件。最新の資料と照合してください。</p>
             </details>
           )}
-          <RequestActions draft={draft} viewerEmployeeId={viewerEmployeeId} key={detail.version} detail={detail} saving={saving} save={save} />
+          <RequestActions draft={draft} viewerEmployeeId={viewerEmployeeId} key={detail.version + "/" + operation + "/" + detail.applicantActive} detail={detail} saving={saving} save={save} />
           <RequestHistory events={detail.events} />
         </div>
       )}

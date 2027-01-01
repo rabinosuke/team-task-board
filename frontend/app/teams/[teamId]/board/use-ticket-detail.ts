@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
-import type { BoardTicket, TicketContent, TicketDetail } from "@team-task-board/board-contracts/tickets";
+import { previousActionEnded, useOpenDetail, useTeamAccess } from "../../team-access";
+import { EDIT_FIELDS, type BoardTicket, type TicketContent, type TicketDetail } from "@team-task-board/board-contracts/tickets";
 import type { AssigneeFilter } from "./board-view";
+import { readEditContent } from "./read-ticket-form";
 import { fetchTicketDetail } from "./ticket-api";
 import { changeNotice, releaseNotice, submitChange, type Change } from "./ticket-change";
 
@@ -30,13 +32,16 @@ export function useTicketDetail({
   teamId, ticketId, boardTicket, viewerEmployeeId, source = "board", visible = true, filter, statusLabels,
 }: TicketDetailPanelProps) {
   const router = useRouter();
+  const { reload: reloadTeam, checkpoint } = useTeamAccess();
   const panelRef = useTeamDialog(ticketId !== null, visible);
   const [detail, setDetail] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // 復帰時に最新の内容を取得しても、編集中の比較元を上書きしない。
+  const [editing, setEditing] = useState<TicketDetail | null>(null);
   const [draft, setDraft] = useState<TicketContent | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const editForm = useRef<HTMLFormElement>(null);
   const initialCard = useRef(boardTicket);
   const generation = useRef(0);
   const [attachmentNotice, setAttachmentNotice] = useState<{ error: boolean; text: string } | null>(null);
@@ -50,68 +55,80 @@ export function useTicketDetail({
     };
   }, [teamId, ticketId]);
 
-  // 初期表示はIDがないので通信しない。カードを選んだときと再試行時だけ取得する。
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!ticketId || !panel) return;
-
-    const controller = new AbortController();
-    async function loadDetail(id: string, dialog: HTMLDialogElement) {
-      try {
-        const result = await fetchTicketDetail(teamId, id, controller.signal);
-        if (controller.signal.aborted || panelRef.current !== dialog) return;
-
-        if (result.ok) {
-          setDetail({ status: "success", ticket: result.ticket });
-          // 別の人の操作で一覧の対象外になった場合も、詳細は閉じずに行を更新する。
-          const { archivedAt, workStatus, title, dueDate, assigneeEmployeeId, assigneeName, attachments, canChangeStatus } = result.ticket;
-          const card = initialCard.current;
-          const changed = card && (card.workStatus !== workStatus || card.title !== title ||
-            card.dueDate !== dueDate || card.assigneeEmployeeId !== assigneeEmployeeId ||
-            card.assigneeName !== assigneeName || card.hasAttachments !== (attachments.length > 0) ||
-            card.canChangeStatus !== canChangeStatus);
-          if ((source === "board" && (archivedAt !== null || changed)) ||
-              (source === "archived" && archivedAt === null) ||
-              (source === "completed" && workStatus !== "done")) router.refresh();
-        } else if (result.status === 401) {
-          dialog.close();
-          router.replace("/login");
-        } else {
-          setDetail({ status: result.status === 404 ? "not-found" : "error" });
-        }
-      } catch {
-        if (!controller.signal.aborted && panelRef.current === dialog) setDetail({ status: "error" });
-      }
+  // 初期表示と復帰で同じ検査を使う。再確認の途中なら、失敗しても入力を壊さない。
+  useOpenDetail(ticketId, attempt, async (signal, verifying) => {
+    if (!ticketId) return;
+    const result = await fetchTicketDetail(teamId, ticketId, signal);
+    if (signal.aborted) return;
+    if (!result.ok) {
+      if (result.status === 401) return "expired";
+      if (result.status !== 404) throw new Error("チケットを取得できません。");
+      setEditing(null);
+      setDraft(null);
+      setDetail({ status: "not-found" });
+      return;
     }
 
-    void loadDetail(ticketId, panel);
-    // 閉じた後や再試行前の古い応答は反映しない。
-    return () => controller.abort();
-  }, [teamId, ticketId, attempt, router, source, panelRef]);
+    const ticket = result.ticket;
+    if (!ticket.canEdit) {
+      // アーカイブ中は編集を止める。保存が競合して残した下書きも解除後に本人が復元できる。
+      if (ticket.archivedAt === null) {
+        setDraft(null);
+      } else if (editing && !saving && editForm.current) {
+        const input = readEditContent(editForm.current);
+        if (EDIT_FIELDS.some(field => input[field] !== (editing[field] ?? ""))) setDraft(input);
+      }
+      setEditing(null);
+    }
+    setDetail({ status: "success", ticket });
+    // 復帰時は親が一覧も取得している。詳細を開いたときだけ、古くなったカードを更新する。
+    if (verifying) return;
+    const { archivedAt, workStatus, title, dueDate, assigneeEmployeeId, assigneeName, attachments, canChangeStatus } = ticket;
+    const card = initialCard.current;
+    const changed = card && (card.workStatus !== workStatus || card.title !== title ||
+      card.dueDate !== dueDate || card.assigneeEmployeeId !== assigneeEmployeeId ||
+      card.assigneeName !== assigneeName || card.hasAttachments !== (attachments.length > 0) ||
+      card.canChangeStatus !== canChangeStatus);
+    if ((source === "board" && (archivedAt !== null || changed)) ||
+        (source === "archived" && archivedAt === null) ||
+        (source === "completed" && workStatus !== "done")) void reloadTeam();
+  }, () => setDetail({ status: "error" }));
 
   function cancelEdit() {
-    setEditing(false);
+    setEditing(null);
     setNotice(null);
   }
 
-  function reload() {
-    setEditing(false);
+  function retryDetail() {
+    setEditing(null);
     setDetail({ status: "loading" });
     setAttempt(previous => previous + 1);
-    router.refresh();
+  }
+
+  function reload(saved = false) {
+    retryDetail();
+    void reloadTeam(saved ? "saved" : "update");
   }
 
   async function save(change: Change): Promise<"retry" | void> {
     if (saving || detail.status !== "success" || detail.ticket.id !== ticketId) return;
     const current = generation.current;
+    const sameLogin = checkpoint();
     // 再確認で一時的に閉じた間も、元の詳細が残っていれば保存結果を受け取る。
     const active = () => current === generation.current && panelRef.current !== null;
     setSaving(true);
     setNotice(null);
     setAttachmentNotice(null);
     try {
-      const result = await submitChange(teamId, detail.ticket, change);
+      const original = change.type === "edit" && editing ? editing : detail.ticket;
+      const result = await submitChange(teamId, original, change);
       if (!active()) return;
+      if ((result.status === 401 || result.status === 403) && !sameLogin()) {
+        setEditing(null);
+        setDraft(null);
+        setNotice({ error: true, text: previousActionEnded });
+        return;
+      }
       if (result.status === 401) {
         panelRef.current?.close();
         router.replace("/login");
@@ -120,7 +137,11 @@ export function useTicketDetail({
       if (result.status === 204) {
         if (change.type === "edit") setDraft(null);
         setNotice({ error: false, text: "保存しました。最新の詳細を再取得します。" });
-        reload();
+        if (sameLogin()) reload(true);
+        else {
+          setEditing(null);
+          void reloadTeam("saved", sameLogin);
+        }
         return;
       }
       if (change.type === "attachment") {
@@ -133,8 +154,8 @@ export function useTicketDetail({
                 ? "受付済みの操作です。重複して追加せず、現在の添付資料を表示しています。"
               : change.change.type === "add" ? "添付資料を追加しました。" : "添付資料を削除しました。",
           });
-          setDetail({ status: "success", ticket: result.ticket });
-          router.refresh();
+          if (sameLogin()) setDetail({ status: "success", ticket: result.ticket });
+          void reloadTeam(conflict ? "update" : "saved", sameLogin);
           return;
         }
         if (result.status === 403 || result.status === 404) {
@@ -153,9 +174,9 @@ export function useTicketDetail({
         throw new Error("添付の保存結果が不明です。");
       }
       if (result.status === 404) {
-        setEditing(false);
+        setEditing(null);
         setDetail({ status: "not-found" });
-        router.refresh();
+        void reloadTeam();
         return;
       }
       if (!result.ticket) {
@@ -168,7 +189,7 @@ export function useTicketDetail({
           return;
         }
         if (result.status === 400 || result.status === 403) {
-          setEditing(false);
+          setEditing(null);
           if (change.type === "edit") setDraft(change.changes);
           const messages = {
             archive: "アーカイブ操作ができませんでした。最新の権限を確認してください。",
@@ -184,10 +205,10 @@ export function useTicketDetail({
       }
 
       const ticket = result.ticket;
-      setEditing(false);
-      setDetail({ status: "success", ticket });
+      setEditing(null);
+      if (sameLogin()) setDetail({ status: "success", ticket });
       // 表示方法・絞り込みと詳細パネルを維持して、開いている一覧の件数と行を更新する。
-      router.refresh();
+      void reloadTeam(result.status === 200 ? "saved" : "update", sameLogin);
       const message = changeNotice(change, ticket, result.status, statusLabels, viewerEmployeeId, filter);
       if (change.type === "edit") setDraft(message.draft ?? null);
       const extra = change.type === "status" ? releaseNotice(detail.ticket, ticket, result.status) : "";
@@ -212,9 +233,9 @@ export function useTicketDetail({
   }
 
   return {
-    panelRef, detail, saving, editing, notice, attachmentNotice, save, cancelEdit, clearPanel, reload,
+    panelRef, editForm, detail, saving, editing, notice, attachmentNotice, save, cancelEdit, clearPanel, retryDetail,
     draft, restoring,
-    startEdit: (restore = false) => { setRestoring(restore); setNotice(null); setEditing(true); },
+    startEdit: (restore = false) => { setRestoring(restore); setNotice(null); setEditing(detail.status === "success" ? detail.ticket : null); },
     checkAttachmentsAfterCancel: () => {
       setAttachmentNotice({ error: true, text: "追加結果を最新の一覧で確認してください。選び直すと新しい追加になります。" });
       reload();

@@ -1,14 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useTeamAccess } from "../../team-access";
 import { type RequestsResponse } from "@team-task-board/board-contracts/requests";
 import TicketTime from "../board/ticket-time";
 import RequestPanel from "./request-panel";
 import StatusBadge from "./status-badge";
 
 export default function RequestList({ team, canReview, requests }: RequestsResponse) {
-  const router = useRouter();
+  const { reload } = useTeamAccess();
   const [loading, start] = useTransition();
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState(canReview ? "承認待ち" : "自分の申請");
@@ -39,7 +39,7 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
     <>
       <div className="mt-3 mb-5 flex items-center justify-between gap-3">
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">起票申請</h1>
-        <button type="button" onClick={() => start(() => router.refresh())} disabled={loading}
+        <button type="button" onClick={() => start(() => reload())} disabled={loading}
           className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800">
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6" />

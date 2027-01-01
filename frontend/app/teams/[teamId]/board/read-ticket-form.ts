@@ -1,5 +1,15 @@
-import { contentBytes, MAX_CONTENT_BYTES, CONTENT_LIMIT_ERROR } from "@team-task-board/board-contracts/tickets";
+import { contentBytes, MAX_CONTENT_BYTES, CONTENT_LIMIT_ERROR, type TicketContent } from "@team-task-board/board-contracts/tickets";
 import { checkAttachments, setAttachments } from "@team-task-board/board-contracts/attachments";
+
+// 保存時の検査と、編集中にアーカイブされたときの下書きに同じ入力を使う。
+export function readEditContent(form: HTMLFormElement): TicketContent {
+  const data = new FormData(form);
+  return {
+    title: String(data.get("title") ?? ""),
+    description: String(data.get("description") ?? ""),
+    dueDate: String(data.get("dueDate") ?? ""),
+  };
+}
 
 export function readTicketForm(form: HTMLFormElement, mode: "direct" | "request") {
   const title = form.elements.namedItem("title");

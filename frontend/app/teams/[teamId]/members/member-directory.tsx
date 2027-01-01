@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { WORK_STATUS_LABELS } from "@team-task-board/board-contracts/tickets";
 import { isActiveLeader, type MembershipChange, type TeamMembers } from "@team-task-board/board-contracts/members";
+import { TeamName } from "@/app/teams/team-name";
 import { TeamRoleBadge } from "@/app/team-role";
 import TicketDetailPanel from "../board/ticket-detail-panel";
 import { useLeaveWarning } from "@/app/use-leave-warning";
@@ -136,10 +137,10 @@ export default function MemberDirectory({ data, refresh, apply, ready, setRecove
     <main className="mx-auto w-full max-w-6xl px-4 py-6 text-slate-900 sm:px-6 sm:py-9 dark:text-slate-100">
       <a href={busy ? undefined : settings} aria-disabled={busy} className="text-sm hover:underline">← チーム設定に戻る</a>
       <header className="my-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none">メンバー管理</h1>
           <p className="mt-2 text-sm wrap-anywhere text-slate-600 dark:text-slate-300">
-            {team.name}　{members.length}人・リーダー {leaders}人
+            <TeamName name={team.name} />　{members.length}人・リーダー {leaders}人
             {activatedLeaders !== leaders && <span>（利用開始済み{activatedLeaders}人）</span>}
           </p>
         </div>

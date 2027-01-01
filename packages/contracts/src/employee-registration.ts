@@ -1,4 +1,6 @@
 import { isUuid } from "@team-task-board/validation";
+import { hasVisibleText } from "@team-task-board/validation/visible-text";
+export { hasVisibleText };
 
 export type RegistrationFields = { employeeCode: string; name: string; email: string };
 export type EmployeeRegistration = RegistrationFields & { expectedViewerEmployeeId: string };
@@ -26,11 +28,6 @@ const invisibleEmployeeCharacter = new RegExp(invisibleEmployeeCharacterPattern,
 // 見えない文字を削除して別のIDに変換しない。
 export function hasInvisibleCodeCharacter(value: string) {
   return invisibleEmployeeCharacter.test(value);
-}
-
-// 氏名の異体字セレクタや結合文字は、表示可能な文字と一緒なら保持する。
-export function hasVisibleText(value: string) {
-  return /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{C}\p{M}\u2800]/u.test(value);
 }
 
 export function validEmail(email: string) {

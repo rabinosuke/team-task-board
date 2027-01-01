@@ -3,6 +3,7 @@
 import { useLayoutEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
+import { previousActionEnded, useTeamAccess } from "@/app/teams/team-access";
 import { readTicketForm } from "./read-ticket-form";
 import AssigneeOptions from "./assignee-options";
 import TicketContentFields from "./ticket-content-fields";
@@ -62,13 +63,14 @@ export default function TicketForm({
   const panelRef = useTeamDialog(open);
   // ボードの表示を更新するために使う。
   const router = useRouter();
+  const { reload, checkpoint } = useTeamAccess();
   // APIへの送信中かどうかを管理する。
   const [isSubmitting, setIsSubmitting] = useState(false);
   // エラーメッセージを管理する。
   const [errorMessage, setErrorMessage] = useState("");
   // 成功メッセージはパネルを閉じた後もボード上に表示する。
   const [notice, setNotice] = useState<
-    { pending: true; replayed: boolean } | { pending: false; replayed: boolean; assigneeEmployeeId: string | null } | null
+    "ended" | { pending: true; replayed: boolean } | { pending: false; replayed: boolean; assigneeEmployeeId: string | null } | null
   >(null);
   const isRequest = mode === "request";
   const formRef = useRef<HTMLFormElement>(null);
@@ -99,7 +101,7 @@ export default function TicketForm({
     setErrorMessage("");
     setOpen(false);
     // 送信を拒否されても入力は破棄せず、閉じた時点でボタンと候補を更新する。
-    if (refreshAfterClose.current) router.refresh();
+    if (refreshAfterClose.current) void reload();
     refreshAfterClose.current = false;
   }
 
@@ -113,6 +115,7 @@ export default function TicketForm({
 
     // 同じパネルの再送は同じ操作として扱う。
     const current = generation.current;
+    const sameLogin = checkpoint();
     setIsSubmitting(true);
     setErrorMessage("");
 
@@ -124,6 +127,12 @@ export default function TicketForm({
       if (generation.current !== current) return;
       // APIがエラーを返した場合は処理を終了する。
       if (!response.ok) {
+        if ((response.status === 401 || response.status === 403) && !sameLogin()) {
+          refreshAfterClose.current = false;
+          closeForm();
+          setNotice("ended");
+          return;
+        }
         if ([403, 404, 409].includes(response.status)) refreshAfterClose.current = true;
         setErrorMessage(response.message);
         if (response.status === 401) router.replace("/login");
@@ -140,7 +149,7 @@ export default function TicketForm({
         : { pending: false, replayed: response.replayed, assigneeEmployeeId: typeof assignee === "string" && assignee ? assignee : null });
 
       // ボードの表示を更新する。
-      router.refresh();
+      void reload("saved");
 
     } catch {
       if (generation.current !== current) return;
@@ -168,11 +177,12 @@ export default function TicketForm({
         {isRequest ? "＋ 新規起票（承認が必要）" : "＋ 新規起票"}
       </button>
       <p role="status" className="mt-1 max-w-xs text-sm empty:hidden">
-        {notice?.pending && (notice.replayed
+        {notice === "ended" && previousActionEnded}
+        {notice && notice !== "ended" && notice.pending && (notice.replayed
           ? "起票を申請しました。受付済みのため、現在の状態は「起票申請」で確認してください。"
           : "起票を申請しました。承認待ちです。")}
-        {notice && !notice.pending && notice.replayed && "受付済みの起票です。最新のボードを確認してください。"}
-        {notice && !notice.pending && !notice.replayed && (
+        {notice && notice !== "ended" && !notice.pending && notice.replayed && "受付済みの起票です。最新のボードを確認してください。"}
+        {notice && notice !== "ended" && !notice.pending && !notice.replayed && (
           matchesAssignee(notice.assigneeEmployeeId, filter, viewerEmployeeId)
             ? "起票しました。"
             : "起票しました。現在の絞り込みの対象外です。「すべて」で確認できます。"

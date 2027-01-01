@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
+import { readEditContent } from "./read-ticket-form";
 import { checkTicketContent, type TicketContent } from "@team-task-board/board-contracts/tickets";
 import TicketContentFields from "./ticket-content-fields";
 
 type Props = {
+  formRef: RefObject<HTMLFormElement | null>;
   ticket: TicketContent;
   initial: TicketContent;
   saving: boolean;
@@ -11,19 +13,18 @@ type Props = {
   onSave: (changes: TicketContent) => void;
 };
 
-export default function TicketEditForm({ ticket, initial, saving, error, onCancel, onSave }: Props) {
+export default function TicketEditForm({ formRef, ticket, initial, saving, error, onCancel, onSave }: Props) {
   const formId = useId();
-  const ref = useRef<HTMLFormElement>(null);
   const [validation, setValidation] = useState("");
 
   useEffect(() => {
-    const title = ref.current?.elements.namedItem("title");
+    const title = formRef.current?.elements.namedItem("title");
     if (title instanceof HTMLInputElement) title.focus();
-  }, []);
+  }, [formRef]);
 
   return (
     <form
-      ref={ref}
+      ref={formRef}
       aria-label="チケットの編集"
       noValidate
       onInput={() => setValidation("")}
@@ -31,12 +32,7 @@ export default function TicketEditForm({ ticket, initial, saving, error, onCance
         event.preventDefault();
         if (saving) return;
         const form = event.currentTarget;
-        const data = new FormData(form);
-        const checked = checkTicketContent({
-          title: String(data.get("title") ?? ""),
-          description: String(data.get("description") ?? ""),
-          dueDate: String(data.get("dueDate") ?? ""),
-        }, ticket);
+        const checked = checkTicketContent(readEditContent(form), ticket);
         if (!checked.ok) {
           setValidation(checked.message);
           const title = form.elements.namedItem("title");

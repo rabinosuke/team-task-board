@@ -1,5 +1,6 @@
-import { useEffect, useState, useTransition, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useTransition, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
+import { previousActionEnded, useTeamAccess } from "@/app/teams/team-access";
 import type { BoardTicket, WorkStatus } from "@team-task-board/board-contracts/tickets";
 import { canDropTicket } from "./board-view";
 import { sendStatusChange } from "./ticket-api";
@@ -10,6 +11,12 @@ type Notice = { error: boolean; text: string };
 
 export function useTicketDrag(teamId: string, labels: Record<string, string>) {
   const router = useRouter();
+  const { reload, checkpoint } = useTeamAccess();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [source, setSource] = useState<BoardTicket | null>(null);
   const [hover, setHover] = useState<WorkStatus | null>(null);
   const [saving, setSaving] = useState(false);
@@ -48,9 +55,15 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
 
   // カードの位置と件数は画面で先に変更せず、保存後にボードAPIの結果で更新する。
   async function move(ticket: BoardTicket, target: WorkStatus) {
+    const sameLogin = checkpoint();
     setSaving(true);
     try {
       const result = await sendStatusChange(teamId, ticket, target);
+      if (!active.current) return;
+      if ((result.status === 401 || result.status === 403) && !sameLogin()) {
+        setNotice({ error: true, text: previousActionEnded });
+        return;
+      }
       if (result.status === 401) {
         router.replace("/login");
         return;
@@ -71,7 +84,7 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
       } else {
         throw new Error("保存結果が不明です。");
       }
-      startTransition(() => router.refresh());
+      startTransition(() => reload(result.status === 200 || result.status === 204 ? "saved" : "update"));
     } catch {
       setNotice({ error: true, text: "保存結果を確認できません。再度移動する前にボードを再読み込みしてください。" });
     } finally {

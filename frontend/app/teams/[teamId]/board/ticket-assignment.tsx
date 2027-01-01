@@ -14,6 +14,8 @@ export default function TicketAssignmentControls({ assignment, viewerEmployeeId,
   const [selected, setSelected] = useState("");
   const { canClaim, canAssign, canReassign, canUnassign, options } = assignment;
   const canChoose = (canAssign || canReassign) && options.length > 0;
+  // 復帰時に対象が候補から外れたら、前のIDで変更を確定できないようにする。
+  if (selected && (!canChoose || !options.some(option => option.employeeId === selected))) setSelected("");
   if (!canClaim && !canChoose && !canUnassign) return null;
 
   return (
