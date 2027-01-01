@@ -8,7 +8,6 @@ import { findActiveEmployeeSession } from "@/platform/auth/find-active-employee-
 
 vi.mock("@/platform/auth/authenticate-employee");
 vi.mock("@/platform/auth/find-active-employee-session");
-vi.mock("@/platform/auth/create-employee-session");
 
 const login = () => POST(new Request("http://platform/api/auth/login", {
   method: "POST", body: JSON.stringify({ companyId: "C", employeeId: "E", password: "test" }),

@@ -1,8 +1,7 @@
 import { authResponse } from "@/platform/auth/auth-response";
 import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
 import { NextResponse } from "next/server";
-import { authenticateEmployee } from "@/platform/auth/authenticate-employee";
-import { createEmployeeSession } from "@/platform/auth/create-employee-session";
+import { createLoginSession } from "@/platform/auth/create-employee-session";
 
 export function POST(request: Request) {
   return authResponse(() => login(request));
@@ -41,24 +40,21 @@ async function login(request: Request) {
     );
   }
   // 画面から受け取った会社ID・社員ID・パスワードで認証する。
-  const authenticatedEmployeeId = await authenticateEmployee(
+  const session = await createLoginSession(
     companyId,
     employeeId,
     password,
   );
 
   // 認証できなかった場合は、画面に共通のエラーメッセージを返す。
-  if (authenticatedEmployeeId === null) {
+  if (session === null) {
     return NextResponse.json(
       { message: "会社ID・社員ID・パスワードを確認してください。" },
       { status: 401 },
     );
   }
 
-  // 認証済みの社員IDでセッションを登録し、トークンと期限を受け取る。
-  const { token, expiresAt } = await createEmployeeSession(
-    authenticatedEmployeeId,
-  );
+  const { token, expiresAt } = session;
 
   // HTTP 200の成功応答を作る。
   const response = NextResponse.json({ ok: true });

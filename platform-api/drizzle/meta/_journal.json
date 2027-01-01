@@ -176,6 +176,20 @@
       "when": 1798722863682,
       "tag": "0024_employee_invitations",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798729299941,
+      "tag": "0025_revoke_employee_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798737602498,
+      "tag": "0026_password_reset_operations",
+      "breakpoints": true
     }
   ]
 }

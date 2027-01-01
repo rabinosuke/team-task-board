@@ -22,7 +22,8 @@
 | 社員 | 検索と `company_id`・`employee_code`・`full_name`・`email` の登録。更新は `invited_at`・`activated_at`・`password_hash` のみ | [担当者名](#担当者名の参照)・添付者名・履歴の操作者名の参照用に `id`、`company_id`、`full_name` の3列だけ検索 |
 | 招待・再設定トークン | 検索、社員内部ID・用途・ハッシュ・発行日時・有効期限の登録、使用日時と無効化日時の更新 | なし |
 | [利用開始の判定ビュー](../platform-api/drizzle/0021_employee_activation.sql) | なし | `employee_activation` の会社ID・社員ID・利用開始済みかどうかを検索 |
-| 社員セッション | 検索・登録 | なし |
+| 再設定の操作記録 | [操作ID・社員内部ID・内容ハッシュの参照と追記](../platform-api/drizzle/0026_password_reset_operations.sql) | なし |
+| 社員セッション | 検索・登録、[失効日時だけ更新](../platform-api/drizzle/0025_revoke_employee_sessions.sql) | なし |
 | 運営者 | なし | なし |
 | チーム | なし | 検索、採番・操作ルール5列・設定の版だけ更新 |
 | 所属 | なし | 検索、チーム・会社・社員IDと役割を登録、役割・加入日時・所属終了日時だけ更新 |
@@ -46,7 +47,7 @@ PostgreSQLは両APIで1つ使う。テーブルの担当は、そのデータを
 
 | 担当 | 管理するテーブル |
 | --- | --- |
-| 共通基盤 `platform-api` | `companies`、`employees`、`employee_registration_ops`、`operators`、`employee_sessions`、`operator_sessions`、`employee_auth_tokens` |
+| 共通基盤 `platform-api` | `companies`、`employees`、`employee_registration_ops`、`operators`、`employee_sessions`、`operator_sessions`、`employee_auth_tokens`、`password_reset_ops` |
 | ボード `task-board-api` | `team_creation_grants`、`teams`、`team_memberships`、`team_member_permissions`、`tickets`、`ticket_attachments`、`ticket_events`、`board_preferences` |
 | 共通の管理操作履歴 | `admin_events`。各APIが、自分の担当する操作の履歴を、その操作と同時に追記する |
 
@@ -58,6 +59,7 @@ PostgreSQLは両APIで1つ使う。テーブルの担当は、そのデータを
 | 運営者アカウント | `operators` | SaaS運営者専用のログイン情報 |
 | 社員セッション | `employee_sessions` | 社員のログイン状態、有効期限、失効日時 |
 | 運営者セッション | `operator_sessions` | SaaS運営者のログイン状態、有効期限、失効日時 |
+| 再設定の操作記録 | `password_reset_ops` | 申込みの再送と別内容への操作IDの流用を照合する |
 | 招待・再設定トークン | `employee_auth_tokens` | 初回パスワード設定・再設定のリンクの照合に使う情報 |
 | チーム作成権限 | `team_creation_grants` | 会社管理者からボードのチーム作成を許可された社員 |
 | チーム | `teams` | チームの基本情報と、全体に適用する操作ルール |
@@ -79,6 +81,7 @@ erDiagram
     EMPLOYEES ||--o{ EMPLOYEE_REGISTRATION_OPS : "登録操作を行う"
     EMPLOYEES ||..o{ EMPLOYEE_SESSIONS : "ログインする"
     OPERATORS ||..o{ OPERATOR_SESSIONS : "ログインする"
+    EMPLOYEES ||--o{ PASSWORD_RESET_OPS : "再設定を申し込む"
     EMPLOYEES ||--o{ EMPLOYEE_AUTH_TOKENS : "招待・再設定に使う"
     EMPLOYEES ||--o| TEAM_CREATION_GRANTS : "チーム作成を許可される"
     EMPLOYEES ||--o{ TEAM_MEMBERSHIPS : "ボードに所属する"
@@ -125,7 +128,7 @@ erDiagram
 | 社員ID | `employee_code` | 文字列 | ○ | 社員ログイン時の入力値 |
 | 氏名 | `full_name` | 文字列 | ○ | 一覧や担当欄に表示 |
 | メールアドレス | `email` | 文字列 | ○ | 招待・再設定の送信先 |
-| パスワードハッシュ | `password_hash` | 文字列 | — | 初回パスワード設定時に登録 |
+| パスワードハッシュ | `password_hash` | 文字列 | — | 初回パスワード設定時に登録、再設定時に更新 |
 | 会社管理者権限 | `is_company_admin` | 真偽値 | ○ | 初期値は偽。会社管理者の登録時は真 |
 | 招待メール送信日時 | `invited_at` | 日時 | — | 招待メール送信の成功を記録した時刻 |
 | 利用開始日時 | `activated_at` | 日時 | — | 招待から初回パスワード設定が完了した時刻 |
@@ -196,9 +199,24 @@ erDiagram
 | 有効期限 | `expires_at` | 日時 | ○ | セッションが有効な期限 |
 | 失効日時 | `revoked_at` | 日時 | — | ログアウトなどで無効にした時刻 |
 
+### 再設定の操作記録 `password_reset_ops`
+
+[0026](../platform-api/drizzle/0026_password_reset_operations.sql)で追加する。[パスワード再設定](password-reset.md)はログイン前の操作なので、操作IDだけを主キーとする。
+
+| 日本語名 | カラム | 型 | 必須 | キー・用途 |
+| --- | --- | --- | --- | --- |
+| 操作ID | `operation_id` | UUID | ○ | PK。申込みの `Idempotency-Key` |
+| 対象社員 | `employee_id` | UUID | ○ | FK → `employees.id` |
+| 内容ハッシュ | `operation_hash` | 文字列 | ○ | 入力された会社ID、社員IDを順にJSON配列にした文字列のSHA-256 |
+| 記録日時 | `created_at` | 日時 | ○ | DBの既定値。共通基盤APIから指定しない |
+
+- [申込みの処理](../platform-api/platform/auth/request-password-reset.ts)で社員行を確保し、利用開始済みで送信可能な場合にだけ1操作1件を追記する。新規発行・旧リンクの無効化と同時に確定し、SMTP受付失敗時はすべて取り消す。
+- 1分未満の発行抑止では操作記録だけを確定する。同じ操作の再送と別人・別内容への流用では記録・トークン・配信を増やさない。トークンの期限が過ぎても操作記録を使う。現時点では自動削除しない。
+- 氏名・宛先・入力した会社IDと社員IDの原文・設定用の秘密値は保存しない。画面とメールに表示する受付番号は操作IDから作り、照合時には短縮前の操作IDを使う。
+
 ### 招待・再設定トークン `employee_auth_tokens`
 
-[0024](../platform-api/drizzle/0024_employee_invitations.sql) で[テーブル](../platform-api/db/schema/employee-auth-tokens.ts)と権限を追加。[社員の招待](employee-invitations.md)では用途 `invite` だけを使用する。再設定の申込みは後続工程。
+[0024](../platform-api/drizzle/0024_employee_invitations.sql) で[テーブル](../platform-api/db/schema/employee-auth-tokens.ts)と権限を追加。[社員の招待](employee-invitations.md)では用途 `invite` だけを使用する。[パスワード再設定](password-reset.md)では `password_reset` を使用する。
 
 | 日本語名 | カラム | 型 | 必須 | キー・用途 |
 | --- | --- | --- | --- | --- |
@@ -211,12 +229,13 @@ erDiagram
 | 使用日時 | `used_at` | 日時 | — | パスワード設定に成功した時刻 |
 | 無効化日時 | `revoked_at` | 日時 | — | 再発行などでリンクを無効にした時刻 |
 
-リンクを使うときは用途、有効期限、使用・無効化の有無を確認する。パスワードの更新と使用日時の記録は同時に確定する。招待での初回設定時は利用開始日時も記録する。
+リンクを使うときは用途、有効期限、使用・無効化の有無を確認する。パスワードの更新と使用日時の記録は同時に確定する。招待での初回設定時は利用開始日時も記録する。再設定時は本人の有効な社員セッションの `revoked_at` も同時に更新する。
 
 - 社員内部IDと用途の組ごとに、使用・無効化されていない行は最大1件とする。期限切れもこの部分一意索引に含む。使用日時と無効化日時は同時に埋められない。発行日時は有効期限より前とする。
 - 一覧は社員の取得と同じSQLで有効な招待の存在を判定する。初回発行と再発行では対象社員の行を先にロックし、招待日時を含む確認時点の値を照合する。古い操作が再送されても発行は増えない。
-- 発行時は32バイトの乱数を使い、DBにはハッシュだけを保管する。再発行は期限切れの旧リンクを無効化し、24時間有効な行を1件追加する。招待日時と管理履歴も同時に確定する。
-- 管理履歴は初回が `employee_invited`、再発行が `employee_reinvited`。会社・操作した社員・対象社員・操作日時と変更後の `invitationStatus` を1件記録する。競合や送信失敗による追加は0件。宛先・メール本文・リンクは記録しない。
+- 発行時は32バイトの乱数を使い、DBにはハッシュだけを保管する。招待の再発行は期限切れの旧リンクを無効化し、24時間有効な行を1件追加する。招待日時と管理履歴も同時に確定する。
+- 再設定は社員行の確保後に同じ社員への直近1分未満の発行があれば送信せず、なければ旧再設定リンクを無効にし、30分有効な行を1件追加する。SMTP受付失敗時は取り消す。招待と用途を分け、管理履歴・招待日時・利用開始日時には触れない。
+- 招待の管理履歴は初回が `employee_invited`、再発行が `employee_reinvited`。会社・操作した社員・対象社員・操作日時と変更後の `invitationStatus` を1件記録する。競合や送信失敗による追加は0件。宛先・メール本文・リンクは記録しない。
 
 ### チーム作成権限 `team_creation_grants`
 
@@ -437,6 +456,7 @@ erDiagram
 - 社員用と運営者用では別のCookie名を使い、入口に対応するセッションテーブルで照合する。
 - `platform-api` は、Cookieから届いたトークン文字列を同じ方法でSHA-256にかけ、`token_hash` と照合する。有効期限を過ぎておらず、失効日時が空欄のときに有効と判断する。内部APIは照合できたセッションの社員に対応する `employees` から会社内部IDと会社管理者資格を取得する。ボードAPIがその社員の現在のチーム所属・役割・個別権限を自身のテーブルで確認する。
 - 現在のボード・公開デモの社員セッションはログインから固定8時間とする。発行時に期限を決め、ボードの閲覧や操作のたびに延長する処理は行わない。
+- 社員ログインはパスワード照合後に社員行を共有ロックしてハッシュと利用状態を再確認し、同じトランザクションでセッションを発行する。再設定側は社員行を先に更新ロックし、発行済みのセッションも失効させる。
 - ログアウトすると、そのセッションに失効日時を記録し、ブラウザのCookieを削除する。
 
 ## 既存DBからの移行
@@ -480,7 +500,7 @@ erDiagram
 | --- | --- |
 | チケット番号をいつ振る？ | 申請時に採番する。差し戻し・再提出で同じ番号を使え、取り下げ・却下の番号も履歴に残る |
 | アーカイブ済みの担当チケットは、離脱と解除のときどう扱う？ | チームを外す際の引き継ぎ対象と、解除時の担当者の扱いをセットで決める |
-| 認証の有効期限は？ | 社員の招待は24時間、期限切れ後に再発行する。運営者セッション・最初の会社管理者への招待・再設定は各機能の設計時に決める |
+| 認証の有効期限は？ | 社員の招待は24時間、期限切れ後に再発行する。社員の再設定は30分。運営者セッション・最初の会社管理者への招待は各機能の設計時に決める |
 | 添付ファイルの保存先と削除時の処理は？ | 開発環境ではボリュームに保存し、DBに保存先キーと削除日時を記録する。本番での保管先・ファイル本体を消すタイミングは未決定 |
 | 管理操作履歴を誰が見られるようにする？ | 運営者・会社管理者・チームリーダーの操作範囲に合わせて、履歴の閲覧範囲を決める |
 

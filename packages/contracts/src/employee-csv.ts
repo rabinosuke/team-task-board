@@ -1,4 +1,4 @@
-import { normalizeEmployeeCode, registrationMessages, validateRegistration, type RegistrationFields } from "./employee-registration";
+import { normalizeEmployeeCode, registrationMessages, validateRegistration, type RegistrationFields } from "./employee-registration.ts";
 
 export const csvByteLimit = 1024 * 1024;
 export const csvRowLimit = 1000;

@@ -2,12 +2,13 @@
 
 import { startTransition, useEffect, useLayoutEffect, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { CheckingTeamAccess } from "./use-team-dialog";
 import { listenForLogin } from "@/lib/login-change";
 
 // 履歴復帰時は以前の画面を破棄する。ログイン通知だけでは社員が交代したか分からない。
-type Props = { children: ReactNode; refreshOnFocus?: boolean };
+type Props = { children: ReactNode };
 
-export default function TeamScreen({ children, refreshOnFocus = false }: Props) {
+export default function TeamScreen({ children }: Props) {
   const router = useRouter();
   const [stale, setStale] = useState(false);
   const [checkingLogin, refreshLogin] = useTransition();
@@ -18,20 +19,18 @@ export default function TeamScreen({ children, refreshOnFocus = false }: Props) 
       refreshLogin(() => router.refresh());
     }
     const unsubscribe = listenForLogin(verify);
-    // チーム一覧の会社管理者・作成権限は、別の画面から変更されることもある。
+    // 別端末での再設定や権限変更はタブ間通知が来ないため、復帰時にも確認する。
     function restore() {
       if (!document.hidden) verify();
     }
-    if (refreshOnFocus) {
-      window.addEventListener("focus", restore);
-      document.addEventListener("visibilitychange", restore);
-    }
+    window.addEventListener("focus", restore);
+    document.addEventListener("visibilitychange", restore);
     return () => {
       unsubscribe();
       window.removeEventListener("focus", restore);
       document.removeEventListener("visibilitychange", restore);
     };
-  }, [router, refreshLogin, refreshOnFocus]);
+  }, [router, refreshLogin]);
 
   useLayoutEffect(() => {
     const conceal = () => setStale(true);
@@ -58,7 +57,11 @@ export default function TeamScreen({ children, refreshOnFocus = false }: Props) 
   return (
     <>
       {(stale || checkingLogin) && <p role="status" className="p-6">最新の情報を読み込み中…</p>}
-      {!stale && <div hidden={checkingLogin} inert={checkingLogin}>{children}</div>}
+      {!stale && (
+        <CheckingTeamAccess value={checkingLogin}>
+          <div hidden={checkingLogin} inert={checkingLogin}>{children}</div>
+        </CheckingTeamAccess>
+      )}
     </>
   );
 }

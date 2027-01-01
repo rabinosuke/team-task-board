@@ -1,4 +1,4 @@
-import { EMPLOYEE_SESSION_COOKIE_NAME } from "./auth";
+import { EMPLOYEE_SESSION_COOKIE_NAME } from "./auth.ts";
 
 // サーバー同士のGET専用。送信先は呼び出し元の設定から受け取る。
 // Cookieを転送するので、送信先の変更・リダイレクトを許可しない。

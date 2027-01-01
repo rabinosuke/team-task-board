@@ -91,6 +91,10 @@ export default function LoginForm() {
       <p role="alert" className="text-sm text-red-700 dark:text-red-400">
         {errorMessage}
       </p>
+      <a href={isSubmitting ? undefined : "/forgot-password"} aria-disabled={isSubmitting}
+        className="inline-block text-sm text-sky-700 underline underline-offset-4 dark:text-sky-300">
+        パスワードを忘れた方
+      </a>
     </form>
   );
 }

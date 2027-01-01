@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./password": "./src/password.ts",
     "./auth": "./src/auth.ts",
+    "./employee-registration": "./src/employee-registration.ts",
     "./employees": "./src/employees.ts",
     "./invitations": "./src/invitations.ts",
     "./server": {
@@ -13,7 +15,7 @@
     }
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && node --test test/public-imports.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

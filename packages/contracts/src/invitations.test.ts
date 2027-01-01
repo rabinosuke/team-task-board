@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import {
   canInvite, parseInvitationChange, readInvitationDirectory, readInvitationSentAt, sameInvitation,
-  validInitialPassword, type InvitationEmployee,
+  passwordHint, validInitialPassword, type InvitationEmployee,
 } from "./invitations";
 
 const viewerEmployeeId = randomUUID();
@@ -44,9 +44,8 @@ test("初回と期限切れだけを送信対象とし、操作の追加項目�
   }
 });
 
-test("初回パスワードは文字数で検査し、空白のみ・制御文字・単独サロゲートを拒否する", () => {
+test("招待側の既存の公開名でも共通のパスワード条件を参照できる", () => {
+  expect(passwordHint).toBe("15〜128文字で入力してください。");
   expect(validInitialPassword("字".repeat(15))).toBe(true);
-  expect(validInitialPassword("🔑".repeat(128))).toBe(true);
-  for (const input of [null, " ".repeat(15), "a".repeat(14), "🔑".repeat(129), "x".repeat(15) + "\n",
-    "x".repeat(15) + "\ud800"]) expect(validInitialPassword(input)).toBe(false);
+  expect(validInitialPassword("字".repeat(14))).toBe(false);
 });

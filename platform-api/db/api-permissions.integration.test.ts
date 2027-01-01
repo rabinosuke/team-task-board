@@ -103,7 +103,30 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     ]);
   });
 
-  test("招待トークンは共通基盤のみ参照でき、用途やハッシュを差し替えられない", async () => {
+  test("再設定の操作記録は共通基盤が照合と追記に使う列だけ許可する", async () => {
+    const result = await getDb().$client.query(`
+      SELECT role, action, attname FROM pg_attribute
+      CROSS JOIN unnest(ARRAY['INSERT', 'SELECT', 'UPDATE', 'REFERENCES']) AS action
+      CROSS JOIN unnest(ARRAY['test_app', 'task_board_api']) AS role
+      WHERE attrelid = 'public.password_reset_ops'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege(role, attrelid, attnum, action)
+      ORDER BY role, action, attname
+    `);
+    expect(result.rows).toEqual(["INSERT", "SELECT"].flatMap(action =>
+      ["employee_id", "operation_hash", "operation_id"].map(attname => ({ role: "test_app", action, attname }))));
+  });
+
+  test("社員セッションは共通基盤だけが失効日時を更新できる", async () => {
+    const result = await getDb().$client.query(`
+      SELECT role, attname FROM pg_attribute
+      CROSS JOIN unnest(ARRAY['test_app', 'task_board_api']) AS role
+      WHERE attrelid = 'public.employee_sessions'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege(role, attrelid, attnum, 'UPDATE')
+    `);
+    expect(result.rows).toEqual([{ role: "test_app", attname: "revoked_at" }]);
+  });
+
+  test("招待・再設定トークンは共通基盤のみ参照でき、用途やハッシュを差し替えられない", async () => {
     const result = await getDb().$client.query(`
       SELECT role, attname, action FROM pg_attribute
       CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES', 'SELECT']) AS action
@@ -302,7 +325,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("API用DBユーザーの権限
     });
 
     try {
-      expect(await authenticateEmployee(companyId, "A", password)).toBe(employeeId);
+      expect((await authenticateEmployee(companyId, "A", password))?.employeeId).toBe(employeeId);
       const { token } = await createEmployeeSession(employeeId);
       expect(await findActiveEmployeeSession(token)).toEqual({
         employeeId, companyId, isCompanyAdmin: false,

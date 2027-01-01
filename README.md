@@ -101,11 +101,19 @@ docker compose up -d
 
 招待の結果が分からない場合は、一覧の「再試行」や「一覧を更新」で状況を確認します。これらの操作でメールは再送されません。初回設定の結果が分からないときは、入力したパスワードでログインを試します。「入力を見直す」は編集に戻るだけです。
 
-0024適用済みの環境で今回の修正だけを取り込む場合、追加のDB移行はありません。共通パッケージと両API、フロントを更新します。招待の204応答にある `Invitation-Sent-At` が画面に届かないときは、[送信結果が不明な場合の扱い](docs/employee-invitations.md#一覧の再取得と同時操作)になります。
+招待の204応答にある `Invitation-Sent-At` が画面に届かないときは、[送信結果が不明な場合の扱い](docs/employee-invitations.md#一覧の再取得と同時操作)になります。
 
 開発用SMTPはDocker内のMailpitです。外部に配信しません。受信箱はこのMacのループバックだけで公開し、開発・回帰テストで分けています。受信箱には利用できるリンクが入るのでテスト用の宛先だけを使います。受信データは永続化していません。
 
-[メール送信](platform-api/platform/employees/invitation-mail.ts)の設定は共通基盤APIだけに渡します。開発環境以外で使う場合は `INVITATION_ORIGIN` に利用者向けのHTTPSオリジン、`INVITATION_FROM` に送信元、`SMTP_HOST` と `SMTP_PORT` にTLS対応の接続先を設定します。認証を使うときは `SMTP_USER` と `SMTP_PASSWORD` を対で設定し、リポジトリには含めません。SMTP受付・DB確定・実際の配達の違いは[詳細設計](docs/employee-invitations.md)を参照してください。
+招待と再設定の[メール送信](platform-api/platform/auth/password-mail.ts)の設定は共通基盤APIだけに渡します。開発環境以外で使う場合は `INVITATION_ORIGIN` に利用者向けのHTTPSオリジン、`INVITATION_FROM` に送信元、`SMTP_HOST` と `SMTP_PORT` にTLS対応の接続先を設定します。認証を使うときは `SMTP_USER` と `SMTP_PASSWORD` を対で設定し、リポジトリには含めません。SMTP受付・DB確定・実際の配達の違いは[詳細設計](docs/employee-invitations.md)を参照してください。
+
+### 社員のパスワード再設定
+
+[招待管理](#招待管理と初回パスワード設定)と同じメール設定を使います。既存環境では `docker compose run --rm migrate` で[0025 セッション失効](platform-api/drizzle/0025_revoke_employee_sessions.sql)と[0026 再設定の操作記録](platform-api/drizzle/0026_password_reset_operations.sql)まで適用します。申込みに `Idempotency-Key` が必要なため、共通パッケージ・共通基盤API・フロントを一緒に更新し、開いている申込み画面を再読み込みしてください。開発用の公開元は `http://localhost:3000` です。送信元が拒否された場合（403）は受け付けていません。申込みは[社員ログイン](http://localhost:3000/login)から、初回設定・再設定はメールのリンクから開き直してください。
+
+1. [社員ログイン](http://localhost:3000/login)の「パスワードを忘れた方」から[申込み](http://localhost:3000/forgot-password)を開きます。利用開始済みの社員の会社IDと社員IDを入力して「再設定メールを送る」を押します。
+2. [開発用受信箱](http://localhost:8025)で登録先宛ての「Team Task Board パスワード再設定」を開きます。受付画面とメール本文の受付番号が同じか確認してください。社員が見つからない場合や配信に失敗した場合も同じ形式の番号を表示します。再発行は1分以上あけてください。
+3. 該当する最新の受付番号のメールから30分以内にリンクを開き、15〜128文字の新しいパスワードを2回入力します。設定後は本人の全端末で再ログインが必要です。新しいパスワードでログインできること、以前のパスワードや使用済みリンクが使えないことを確認します。別タブで開いていた本人のボードは通知後、別端末のボードは画面に戻ったときにログインへ移動します。
 
 ### チーム設定とメンバー管理
 
@@ -207,6 +215,10 @@ docker compose run --rm --no-deps -T \
 npm install --prefix "$HOME/.cache/team-task-board-browser" playwright@1.62.1
 NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browser/check.sh
 ```
+
+共通の型と入力検査は `docker compose exec -T -w /workspace/packages/contracts frontend pnpm run test` で確認します。Vitestの後にNode.jsで招待・再設定・社員登録・サーバー向けの公開名を直接読み込みます。
+
+[パスワード再設定](docs/password-reset.md)と関連する画面の再確認・履歴移動・送信元の拒否をまとめて確認する場合は `bash docker/browser/check.sh --test-name-pattern='^パスワード再設定|^再確認中のEsc|^再設定の確定後|^送信元の拒否'` を使います。
 
 [社員登録のテスト](docs/employee-registration.md)だけを新しいテスト環境で確認する場合は `bash docker/browser/check.sh --test-name-pattern='^社員登録'` を使います。[CSV取込](docs/employee-csv.md)は `bash docker/browser/check.sh --test-name-pattern='^社員CSV'` で確認します。[招待管理](docs/employee-invitations.md)は `bash docker/browser/check.sh --test-name-pattern='^招待管理'` で送信・受信・初回設定・ログイン・再発行・再取得を確認します。Playwrightの場所は上と同じです。
 

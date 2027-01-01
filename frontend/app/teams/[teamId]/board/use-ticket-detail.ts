@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
 import type { BoardTicket, TicketContent, TicketDetail } from "@team-task-board/board-contracts/tickets";
 import type { AssigneeFilter } from "./board-view";
@@ -29,7 +30,7 @@ export function useTicketDetail({
   teamId, ticketId, boardTicket, viewerEmployeeId, source = "board", visible = true, filter, statusLabels,
 }: TicketDetailPanelProps) {
   const router = useRouter();
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useTeamDialog(ticketId !== null, visible);
   const [detail, setDetail] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -42,32 +43,23 @@ export function useTicketDetail({
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
 
   useLayoutEffect(() => {
-    const panel = panelRef.current;
     const atOpen = generation.current;
     return () => {
       // 同じIDを開き直した場合も前の保存結果を反映しない。
       generation.current = atOpen + 1;
-      panel?.close();
     };
   }, [teamId, ticketId]);
-
-  // メンバー管理で権限の再確認が終わったら、隠していた詳細内で操作を再開できるようにする。
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (visible && panel?.open && !panel.contains(document.activeElement)) panel.focus();
-  }, [visible]);
 
   // 初期表示はIDがないので通信しない。カードを選んだときと再試行時だけ取得する。
   useEffect(() => {
     const panel = panelRef.current;
     if (!ticketId || !panel) return;
-    if (!panel.open) panel.showModal();
 
     const controller = new AbortController();
     async function loadDetail(id: string, dialog: HTMLDialogElement) {
       try {
         const result = await fetchTicketDetail(teamId, id, controller.signal);
-        if (controller.signal.aborted || !dialog.open) return;
+        if (controller.signal.aborted || panelRef.current !== dialog) return;
 
         if (result.ok) {
           setDetail({ status: "success", ticket: result.ticket });
@@ -88,14 +80,14 @@ export function useTicketDetail({
           setDetail({ status: result.status === 404 ? "not-found" : "error" });
         }
       } catch {
-        if (!controller.signal.aborted && dialog.open) setDetail({ status: "error" });
+        if (!controller.signal.aborted && panelRef.current === dialog) setDetail({ status: "error" });
       }
     }
 
     void loadDetail(ticketId, panel);
     // 閉じた後や再試行前の古い応答は反映しない。
     return () => controller.abort();
-  }, [teamId, ticketId, attempt, router, source]);
+  }, [teamId, ticketId, attempt, router, source, panelRef]);
 
   function cancelEdit() {
     setEditing(false);
@@ -112,7 +104,8 @@ export function useTicketDetail({
   async function save(change: Change): Promise<"retry" | void> {
     if (saving || detail.status !== "success" || detail.ticket.id !== ticketId) return;
     const current = generation.current;
-    const active = () => current === generation.current && panelRef.current?.open;
+    // 再確認で一時的に閉じた間も、元の詳細が残っていれば保存結果を受け取る。
+    const active = () => current === generation.current && panelRef.current !== null;
     setSaving(true);
     setNotice(null);
     setAttachmentNotice(null);

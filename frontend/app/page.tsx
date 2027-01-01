@@ -8,7 +8,7 @@ import { TeamRoleBadge } from "./team-role";
 export default function HomePage() {
   return (
     <Suspense fallback={<p className="p-6">チーム一覧を読み込み中…</p>}>
-      <TeamScreen refreshOnFocus>
+      <TeamScreen>
         <TeamListPage />
       </TeamScreen>
     </Suspense>

@@ -1,30 +1,26 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { CurrentEmployee } from "@team-task-board/contracts/auth";
 import { getDb } from "@team-task-board/db-client";
 import { lockCompanyAdmin } from "@team-task-board/db-client/lock-company-admin";
 import { readSnapshot } from "@team-task-board/db-client/read-snapshot";
 import {
-  canInvite, inviteHours, sameInvitation, type InvitationChange, type InvitationDirectory, type InvitationEmployee,
+  canInvite, sameInvitation, type InvitationChange, type InvitationDirectory, type InvitationEmployee,
 } from "@team-task-board/contracts/invitations";
 import { companies, employees } from "@/db/schema/accounts";
 import { adminEvents } from "@/db/schema/admin-events";
 import { employeeAuthTokens as tokens } from "@/db/schema/employee-auth-tokens";
 import { findActiveEmployeeSession } from "../auth/find-active-employee-session";
 import { employeeIsActive } from "../auth/employee-activation";
-import { createSessionToken, hashSessionToken } from "../auth/session-token";
-import { sendInvitationMail } from "./invitation-mail";
+import { issuePasswordLink, openLink } from "../auth/password-link";
+import { sendInvitationMail } from "../auth/password-mail";
 
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
-
-function openInvite(employeeId: string | typeof employees.id) {
-  return and(eq(tokens.employeeId, employeeId), eq(tokens.purpose, "invite"), isNull(tokens.usedAt), isNull(tokens.revokedAt));
-}
 
 function directoryQuery(tx: Transaction) {
   return tx.select({
     employeeId: employees.id, employeeCode: employees.employeeCode, name: employees.fullName,
     email: employees.email, invitedAt: employees.invitedAt, active: employeeIsActive,
-    valid: sql<boolean>`exists (select 1 from ${tokens} where ${openInvite(employees.id)}
+    valid: sql<boolean>`exists (select 1 from ${tokens} where ${openLink(employees.id, "invite")}
       and ${tokens.expiresAt} > statement_timestamp())`,
   }).from(employees);
 }
@@ -68,13 +64,7 @@ export async function inviteEmployee(token: string | undefined, viewer: CurrentE
     if (!canInvite(current) || !sameInvitation(change.target, current)) return "changed" as const;
     const [company] = await tx.select({ companyCode: companies.companyCode }).from(companies).where(eq(companies.id, companyId));
 
-    const secret = createSessionToken();
-    await tx.update(tokens).set({ revokedAt: sql`clock_timestamp()` }).where(openInvite(employeeId));
-    // 列単位でINSERTを許可された項目だけを指定する。
-    await tx.execute(sql`
-      INSERT INTO ${tokens} (employee_id, purpose, token_hash, created_at, expires_at)
-      VALUES (${employeeId}, 'invite', ${hashSessionToken(secret)}, statement_timestamp(),
-        statement_timestamp() + ${inviteHours} * interval '1 hour')`);
+    const secret = await issuePasswordLink(tx, employeeId, "invite");
     await tx.execute(sql`
       INSERT INTO ${adminEvents} (company_id, actor_employee_id, target_employee_id, event_type, occurred_at, after_values)
       VALUES (${companyId}, ${sql.param(actorEmployeeId, adminEvents.actorEmployeeId)}, ${employeeId},

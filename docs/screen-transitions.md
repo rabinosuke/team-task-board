@@ -110,7 +110,7 @@ flowchart TD
 
 ## 会社・社員管理
 
-[社員の招待管理](employee-invitations.md)では、一覧を再取得するときに管理者と対象を再確認する。操作中に社員が交代したら前の確認と結果を破棄する。社員の初回設定は実装済み。運営者の会社管理と、利用開始後の再設定は今後の画面を含む。
+[社員の招待管理](employee-invitations.md)では、一覧を再取得するときに管理者と対象を再確認する。操作中に社員が交代したら前の確認と結果を破棄する。社員の初回設定と[利用開始後の再設定](password-reset.md)は設定画面を共用する。運営者の会社管理は今後の画面を含む。
 
 ```mermaid
 flowchart TD
@@ -201,13 +201,32 @@ flowchart TD
     Company -.-> InviteMail["招待メール"]
     SendInvite -.->|自社の登録先のみ| InviteMail
     Login -->|パスワードを忘れた方| Reset["再設定の申込み"]
-    Reset -.-> ResetMail["再設定メール"]
+    Reset -->|入力不備・400・容量超過413、編集して再送| Reset
+    Reset -->|202・登録有無に共通| Accepted["受付番号を表示、メールと照合"]
+    Reset -->|送信元の拒否403| DeniedReset["未受付を表示、正規のログイン画面から開き直す"]
+    DeniedReset --> Login
+    Reset -->|通信断・503| Unsure["受付結果不明、受付番号と受信箱を確認"]
+    Unsure -->|入力を見直す、同じ内容は同じ操作ID| Reset
+    Accepted -->|もう一度申し込む、新しい操作ID| Reset
+    Accepted --> Login
+    Unsure --> Login
+    Reset -->|ログイン画面へ| Login
+    Reset -.->|利用開始済み・登録先のみ| ResetMail["再設定メール"]
     InviteMail -->|メールのリンク| Password["パスワード設定"]
     ResetMail -->|メールのリンク| Password
     Password -->|入力不備・400、編集後に送信可能| Password
     Password -->|期限切れ・使用済みなど410| Unavailable["入力を消して利用不可の案内"]
+    Unavailable -->|再設定を申し込む| Reset
+    Password -->|送信元の拒否403| DeniedPassword["未受付を表示、元のメールのリンクから開き直す"]
+    DeniedPassword --> Login
     Password -->|通信断・503| UncertainPassword["設定結果不明、送信を停止"]
     UncertainPassword -->|入力を見直す・送信なし| Password
     UncertainPassword -->|ログインで確認| Login
     Password -->|204、完了を一度だけ表示| Login
+    Password -.->|再設定の成功・結果不明を他タブに通知| VerifySession["モーダルを一時的に閉じ、ログイン状態を再確認"]
+    Password -->|応答待ちに別の設定リンクへ履歴移動| ChangedLink["別の設定画面、旧操作の入力や完了表示は破棄"]
+    ChangedLink -.->|旧操作の成功・結果不明も他タブに通知| VerifySession
+    OtherTab["別端末のボード・一覧"] -->|画面復帰| VerifySession
+    VerifySession -->|失効・入力破棄| Login
+    VerifySession -->|同じ社員と権限| Resume["同じパネルの入力・添付・編集位置を復元"]
 ```

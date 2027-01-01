@@ -15,19 +15,23 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
     draft, restoring, checkAttachmentsAfterCancel,
   } = useTicketDetail(props);
 
+  // 利用者が閉じたときだけ編集内容を破棄する。再確認のための close では破棄しない。
+  function close() {
+    if (saving || !panelRef.current?.open) return;
+    panelRef.current.close();
+    onClose();
+    clearPanel();
+  }
+
   return (
     <dialog
       ref={panelRef}
       aria-label="チケット詳細"
       onCancel={(event) => {
-        if (saving || editing) event.preventDefault();
-        if (!saving && editing) cancelEdit();
-      }}
-      onClose={(event) => {
-        // 閉じるボタンとEscキーの両方に対応する。
-        if (event.currentTarget.open) return;
-        onClose();
-        clearPanel();
+        event.preventDefault();
+        if (saving || !event.currentTarget.open) return;
+        if (editing) cancelEdit();
+        else close();
       }}
       className="m-0 ml-auto h-dvh max-h-none w-full max-w-md bg-white p-6 text-slate-900 wrap-anywhere backdrop:bg-black/40 dark:bg-slate-900 dark:text-slate-100"
     >
@@ -38,7 +42,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
         <button
           type="button"
           disabled={saving}
-          onClick={() => panelRef.current?.close()}
+          onClick={close}
           className="shrink-0 rounded border px-3 py-2"
         >
           閉じる

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent, type RefObject } fro
 import { normalizeEmployeeCode, validateRegistration, type RegistrationErrors, type RegistrationFields } from "@team-task-board/contracts/employees";
 import { watchSingleLine } from "@/app/watch-single-line";
 import { useLeaveWarning } from "@/app/use-leave-warning";
-import { captureSelection, restoreSelection } from "./employee-position";
+import { captureSelection, restoreSelection } from "../text-selection";
 import { postEmployee } from "./employees-api";
 import { directoryMessages, type AccessDenied, type DirectoryStage } from "./directory-save";
 

@@ -330,12 +330,12 @@ dbTest("旧IDを変更せず同一会社のNFC重複を拒否。ログインは�
       return id;
     };
     const old = await add("A\u030A-01");
-    expect(await authenticateEmployee(company, "Å-01", password)).toBe(old);
+    expect((await authenticateEmployee(company, "Å-01", password))?.employeeId).toBe(old);
     expect((await send({ ...input, employeeCode: "Å-01" })).status).toBe(409);
     expect(await db.select().from(operations).where(eq(operations.actorEmployeeId, admin))).toHaveLength(0);
     const second = await add("Å-01");
-    expect(await authenticateEmployee(company, "A\u030A-01", password)).toBe(old);
-    expect(await authenticateEmployee(company, "Å-01", password)).toBe(second);
+    expect((await authenticateEmployee(company, "A\u030A-01", password))?.employeeId).toBe(old);
+    expect((await authenticateEmployee(company, "Å-01", password))?.employeeId).toBe(second);
     expect(await authenticateEmployee(company, "\u212B-01", password)).toBeNull();
     await add("カ\u3099-10", other);
     expect((await send({ ...input, employeeCode: "ガ-10" })).status).toBe(204);

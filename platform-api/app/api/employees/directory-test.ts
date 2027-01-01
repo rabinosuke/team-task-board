@@ -8,6 +8,7 @@ import { employeeSessions } from "@/db/schema/sessions";
 import { createEmployeeSession } from "@/platform/auth/create-employee-session";
 import { employeeRegistrationOperations as operations } from "@/db/schema/employee-registration";
 import { adminEvents } from "@/db/schema/admin-events";
+import { passwordResetOperations } from "@/db/schema/password-reset-operations";
 import { employeeAuthTokens as tokens } from "@/db/schema/employee-auth-tokens";
 
 export const dbTest = test.skipIf(process.env.RUN_DB_TESTS !== "1");
@@ -44,8 +45,9 @@ export async function withDirectory(run: (fixture: Fixture) => Promise<void>, me
       await tx.delete(operations).where(inArray(operations.actorEmployeeId, [admin, member]));
       await tx.delete(adminEvents).where(inArray(adminEvents.companyId, [company, other]));
       await tx.delete(employeeSessions).where(inArray(employeeSessions.employeeId, [admin, member]));
-      await tx.delete(tokens).where(inArray(tokens.employeeId,
-        tx.select({ id: employees.id }).from(employees).where(inArray(employees.companyId, [company, other]))));
+      const ids = tx.select({ id: employees.id }).from(employees).where(inArray(employees.companyId, [company, other]));
+      await tx.delete(passwordResetOperations).where(inArray(passwordResetOperations.employeeId, ids));
+      await tx.delete(tokens).where(inArray(tokens.employeeId, ids));
       await tx.delete(employees).where(inArray(employees.companyId, [company, other]));
       await tx.delete(companies).where(inArray(companies.id, [company, other]));
       await tx.delete(operators).where(eq(operators.id, operator));

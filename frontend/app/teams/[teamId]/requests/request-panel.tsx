@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
 import type { Decision, RequestDetail } from "@team-task-board/board-contracts/requests";
 import TicketAttachments from "../board/ticket-attachments";
@@ -19,7 +20,7 @@ type Props = { viewerEmployeeId: string; teamId: string; id: string; onClose: ()
 
 export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: Props) {
   const router = useRouter();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useTeamDialog(true);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -27,19 +28,13 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
   const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
 
   function close() {
-    if (saving) return;
+    if (saving || !dialog.current?.open) return;
     // モーダルを閉じて背面のフォーカス禁止を解除してから、一覧側へ戻す。
-    dialog.current?.close();
+    dialog.current.close();
     onClose();
   }
   const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
   const reason = detail?.events.findLast(event => event.eventType === detail.status)?.reason;
-
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,12 +64,13 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
   }
 
   async function save(input: Decision | FormData, action: keyof typeof saved) {
-    if (saving) return;
+    if (saving || !dialog.current?.open) return;
     setSaving(true);
     setNotice(null);
     try {
       const result = await requestDetail(teamId, id, input);
-      if (!dialog.current?.open) return;
+      // 再確認による一時的な非表示では保存結果を破棄しない。
+      if (!dialog.current) return;
       if (result.status === 204) {
         setDraft(null);
         setSavedWithoutDetail(true);
@@ -98,7 +94,7 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
         setNotice({ error: true, message: result.message });
       }
     } catch {
-      if (!dialog.current?.open) return;
+      if (!dialog.current) return;
       setNotice({ error: true, message: "保存結果を確認できませんでした。再送する前に一覧を更新してください。" });
     } finally {
       setSaving(false);

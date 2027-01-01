@@ -1,11 +1,4 @@
-export function captureSelection(input: HTMLInputElement) {
-  return { input, from: input.selectionStart ?? 0, to: input.selectionEnd ?? 0,
-    direction: input.selectionDirection ?? "none" };
-}
-
-export function restoreSelection({ input, from, to, direction }: ReturnType<typeof captureSelection>) {
-  input.setSelectionRange(from, to, direction);
-}
+import { captureSelection, restoreSelection } from "../text-selection";
 
 // 社員IDをキーにした同じ行が残れば、上に社員が追加・削除されても表示位置を保てる。
 export function capturePosition(list: HTMLDivElement, opener: HTMLButtonElement | null) {

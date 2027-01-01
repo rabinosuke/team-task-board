@@ -1,7 +1,7 @@
 import { isUuid } from "@team-task-board/validation";
 import { isIsoDateTime } from "@team-task-board/validation/iso-date-time";
-import { validEmail } from "./employee-registration";
-import { readDirectory, readDirectoryEmployee, type DirectoryEmployee } from "./employees";
+import { validEmail } from "./employee-registration.ts";
+import { readDirectory, readDirectoryEmployee, type DirectoryEmployee } from "./employees.ts";
 
 export const invitationLabels = { uninvited: "未招待", invited: "招待済み", active: "利用開始済み" };
 export const inviteHours = 24;
@@ -60,9 +60,5 @@ export function parseInvitationChange(value: unknown): InvitationChange | null {
   return { expectedViewerEmployeeId: value.expectedViewerEmployeeId.toLowerCase(), target };
 }
 
-export const passwordHint = "15〜128文字で入力してください。";
-export function validInitialPassword(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > 256 || !value.trim() || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return false;
-  const length = Array.from(value).length;
-  return length >= 15 && length <= 128;
-}
+// 初回設定の既存の参照先を保ち、再設定と同じ条件を使う。
+export { passwordHint, validNewPassword as validInitialPassword } from "./password.ts";

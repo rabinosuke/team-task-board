@@ -36,10 +36,10 @@ export function readDirectory<T extends DirectoryEmployee>(value: unknown, read:
 export {
   hasInvisibleCodeCharacter, hasVisibleText, invisibleEmployeeCharacterPattern,
   normalizeEmployeeCode, parseEmployeeRegistration, validateRegistration,
-} from "./employee-registration";
-export type { EmployeeRegistration, RegistrationErrors, RegistrationFields } from "./employee-registration";
+} from "./employee-registration.ts";
+export type { EmployeeRegistration, RegistrationErrors, RegistrationFields } from "./employee-registration.ts";
 
 export {
   csvByteLimit, csvHeader, csvMessages, csvRowLimit, parseEmployeeCsv, readCsvConflicts, readCsvErrors, registeredCodeIssues,
-} from "./employee-csv";
-export type { CsvIssue, CsvPreview, CsvRow } from "./employee-csv";
+} from "./employee-csv.ts";
+export type { CsvIssue, CsvPreview, CsvRow } from "./employee-csv.ts";

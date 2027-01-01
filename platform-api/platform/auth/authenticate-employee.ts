@@ -5,7 +5,7 @@ export async function authenticateEmployee(
   companyCode: string,
   employeeCode: string,
   password: string,
-): Promise<string | null> {
+) {
   // 入力された会社IDと社員IDで、社員を探す。
   const employee = await findEmployeeForLogin(companyCode, employeeCode);
 
@@ -17,6 +17,6 @@ export async function authenticateEmployee(
   // 保存済みのハッシュと、画面から受け取ったパスワードを照合する。
   const passwordMatches = await verifyPassword(employee.passwordHash, password);
 
-  // 一致した場合は、セッションの登録に使う社員の内部IDを返す。
-  return passwordMatches ? employee.employeeId : null;
+  // 照合に使った値は、セッション発行直前の再確認だけに使う。
+  return passwordMatches ? { employeeId: employee.employeeId, passwordHash: employee.passwordHash } : null;
 }

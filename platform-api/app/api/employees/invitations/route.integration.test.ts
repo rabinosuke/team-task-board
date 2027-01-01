@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { expect, vi } from "vitest";
 import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
@@ -12,9 +12,10 @@ import { authenticateEmployee } from "@/platform/auth/authenticate-employee";
 import { createEmployeeSession } from "@/platform/auth/create-employee-session";
 import * as sessionLookup from "@/platform/auth/find-active-employee-session";
 import { createSessionToken, hashSessionToken } from "@/platform/auth/session-token";
-import * as mail from "@/platform/employees/invitation-mail";
+import * as mail from "@/platform/auth/password-mail";
 import { POST as activate } from "../../auth/activate/route";
 import { dbTest, withDirectory, type Fixture } from "../directory-test";
+import { waitForSecondTransaction } from "../wait-for-second-transaction";
 import { GET, POST } from "./route";
 
 const endpoint = "http://platform/api/employees/invitations";
@@ -62,17 +63,6 @@ async function prepare(fixture: Fixture, expired: boolean) {
   const links = () => db.select().from(tokens).where(eq(tokens.employeeId, employeeId));
   const history = () => db.select().from(adminEvents).where(eq(adminEvents.targetEmployeeId, employeeId));
   return { ...fixture, target, directory, send, sendMail, links, history };
-}
-
-type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
-
-async function waitForSecondTransaction(tx: Transaction) {
-  await vi.waitFor(async () => {
-    const { rows } = await tx.execute<{ waiting: boolean }>(sql`
-      select exists (select 1 from pg_locks where not granted and locktype = 'transactionid'
-        and pg_backend_pid() = any(pg_blocking_pids(pid))) as waiting`);
-    expect(rows[0].waiting).toBe(true);
-  }, { timeout: 2500, interval: 15 });
 }
 
 dbTest("会社・管理者・本人・宛先・状態が一致した場合だけ送信する", () =>
@@ -167,7 +157,7 @@ dbTest("初回発行は1回のみ。使用後の再利用はできず、設定�
     expect((await setPassword(secret)).status).toBe(410);
     expect((await links())[0].usedAt).toBeInstanceOf(Date);
     expect(await directory()).toMatchObject({ status: "active", expired: false });
-    expect(await login()).toBe(target.employeeId);
+    expect((await login())?.employeeId).toBe(target.employeeId);
     expect((await send()).status).toBe(409);
   }));
 
@@ -181,7 +171,7 @@ for (const passwordHash of [null, ""]) {
       expect(await directory()).toMatchObject({ status: "invited", expired: false });
       expect((await setPassword(sendMail.mock.calls[0][1])).status).toBe(204);
       expect(await directory()).toMatchObject({ status: "active", expired: false });
-      expect(await authenticateEmployee(company, "003", password)).toBe(target.employeeId);
+      expect((await authenticateEmployee(company, "003", password))?.employeeId).toBe(target.employeeId);
       expect((await send()).status).toBe(409);
     }));
 }
@@ -235,7 +225,7 @@ for (const rollback of [false, true]) {
       expect(waited).toBe(true);
       expect([first.status, next?.status]).toEqual(rollback ? [503, 204] : [204, 410]);
       expect((await links())[0].usedAt).toBeInstanceOf(Date);
-      expect(await authenticateEmployee(company, "003", password)).toBe(target.employeeId);
+      expect((await authenticateEmployee(company, "003", password))?.employeeId).toBe(target.employeeId);
     }));
 
   dbTest("同時送信で先行の" + (rollback ? "SMTP失敗後は後続だけ確定" : "成功後は後続の送信なし"), () =>

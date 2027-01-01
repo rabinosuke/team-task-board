@@ -1,6 +1,6 @@
 # 開発引き継ぎ
 
-更新日 2026-12-31
+更新日 2027-01-01
 
 **社員ログイン → 所属チーム一覧 → ボード → 直接起票・申請・承認まで接続済み。** 直接起票すると「未着手」にカードが増える。申請すると「承認待ち」と案内し、承認されるまでボードには出さない。添付があるカードにはクリップを表示する。カードを押すと右パネルが開き、選んだ1件の最新のタイトル・チケット番号・ステータス・担当者・期限・説明を表示する。詳細の添付資料欄でダウンロード・権限に応じた追加と削除ができる。
 
@@ -22,11 +22,13 @@
 
 [社員のCSV取込](employee-csv.md)を実装。共通パッケージ・共通基盤API・フロント・Nginxを反映する。CSV取込までなら0023の適用で足りる。
 
-[社員の招待管理と初回設定](employee-invitations.md)を実装。依存関係と[0024](../platform-api/drizzle/0024_employee_invitations.sql)を反映し、[開発用メール確認環境](../README.md#招待管理と初回パスワード設定)と共通基盤API・フロント・Nginxを起動する。[招待管理の修正確認](#2026年12月31日招待管理の修正確認)と[送信結果表示の追加確認](#2026年12月31日招待の送信結果表示)を参照。0024適用済みなら追加のDB移行は不要。次は[パスワード再設定の申込み](basic-design.md#パスワード再設定の申込み画面)と再設定リンクからの設定。招待の初回設定とは用途と対象者を分ける。
+[社員の招待管理と初回設定](employee-invitations.md)を実装。依存関係と[0024](../platform-api/drizzle/0024_employee_invitations.sql)を反映し、[開発用メール確認環境](../README.md#招待管理と初回パスワード設定)と共通基盤API・フロント・Nginxを起動する。[招待管理の修正確認](#2026年12月31日招待管理の修正確認)と[送信結果表示の追加確認](#2026年12月31日招待の送信結果表示)を参照。
+
+[パスワード再設定](password-reset.md)を実装。共通パッケージ・共通基盤API・フロントと[0025](../platform-api/drizzle/0025_revoke_employee_sessions.sql)・[0026](../platform-api/drizzle/0026_password_reset_operations.sql)を反映する。申込みに操作IDが必要になったため、以前の申込み画面は再読み込みする。社員ログインから[再設定の申込みとメールの確認](../README.md#社員のパスワード再設定)ができる。
 
 ### その他の未実装項目
 
-利用開始後のパスワード再設定、並び順の選択・保存、公開デモの初期化は未実装。[チーム作成](basic-design.md#チーム作成画面)は権限がある場合だけ「準備中」と表示する。SaaS運営者画面は後で作る。
+並び順の選択・保存、公開デモの初期化は未実装。[チーム作成](basic-design.md#チーム作成画面)は権限がある場合だけ「準備中」と表示する。SaaS運営者画面は後で作る。
 
 ### ボードの表示方法
 
@@ -41,8 +43,9 @@
 | 確認したいこと | 読む場所 |
 | --- | --- |
 | ログインと社員の確認 | [共通基盤の内部API](../platform-api/app/internal/employee-session/route.ts)でCookieを照合し、会社ID・社員ID・会社管理者資格を返す。 |
-| 招待管理 | [招待一覧](../frontend/app/employees/invitations/page.tsx) → [一覧と送信のAPI](../platform-api/app/api/employees/invitations/route.ts) → [送信先と状態の照合](../platform-api/platform/employees/invitations.ts) → [招待メール](../platform-api/platform/employees/invitation-mail.ts) |
-| 初回パスワード設定 | [設定画面](../frontend/app/set-password/page.tsx) → [初回設定API](../platform-api/app/api/auth/activate/route.ts) → [リンクの使用と利用開始](../platform-api/platform/auth/activate-employee.ts) → 社員ログイン |
+| 招待管理 | [招待一覧](../frontend/app/employees/invitations/page.tsx) → [一覧と送信のAPI](../platform-api/app/api/employees/invitations/route.ts) → [送信先と状態の照合](../platform-api/platform/employees/invitations.ts) → [招待メール](../platform-api/platform/auth/password-mail.ts) |
+| パスワード再設定 | [申込み](../frontend/app/forgot-password/page.tsx) → [受付API](../platform-api/app/api/auth/forgot-password/route.ts) → [送信](../platform-api/platform/auth/request-password-reset.ts) → [設定画面](../frontend/app/set-password/page.tsx) → [再設定API](../platform-api/app/api/auth/reset-password/route.ts) → [本人のセッション失効](../platform-api/platform/auth/set-employee-password.ts) |
+| 初回パスワード設定 | [設定画面](../frontend/app/set-password/page.tsx) → [初回設定API](../platform-api/app/api/auth/activate/route.ts) → [リンクの使用と利用開始](../platform-api/platform/auth/set-employee-password.ts) → 社員ログイン |
 | 社員管理・CSV取込 | [ファイル選択と確認](../frontend/app/employees/employee-csv-import.tsx) → [共通検査](../packages/contracts/src/employee-csv.ts) → [一括登録API](../platform-api/app/api/employees/import/route.ts) → 手入力と共通の保存処理。 |
 | 社員管理・手入力登録 | [登録画面](../frontend/app/employees/employee-registration.tsx) → [共通の入力検査](../packages/contracts/src/employee-registration.ts) → [社員API](../platform-api/app/api/employees/route.ts) → [社員・操作記録・管理履歴の同時登録](../platform-api/platform/employees/register-employee.ts)。[社員一覧と権限](employee-management.md)は再取得する。 |
 | チーム一覧 | [一覧API](../task-board-api/app/api/teams/route.ts)が[所属チーム](../task-board-api/teams/list-teams-for-employee.ts)と[作成権限](../task-board-api/teams/can-create-team.ts)を取得する。所属0件でも権限を返す。 |
@@ -74,9 +77,55 @@
 - [0008](../platform-api/drizzle/0008_add_ticket_creation.sql) で起票用テーブルと権限を追加し、[0009](../platform-api/drizzle/0009_grant_board_attachment_presence.sql) で添付の有無を調べるために `ticket_id` と `deleted_at` の参照を許可した。[0010](../platform-api/drizzle/0010_grant_ticket_attachment_reads.sql) で添付一覧とダウンロードに必要な6列を追加で参照できるようにした。[0011](../platform-api/drizzle/0011_grant_ticket_event_reads.sql) で変更履歴の基本5列、[0012](../platform-api/drizzle/0012_grant_ticket_assignee_change.sql) で変更前後の2列の参照とチケットの担当者・更新日時の更新を許可した。[0013](../platform-api/drizzle/0013_grant_ticket_edit.sql) でタイトル・説明・期限の更新権限を追加し、[0014](../platform-api/drizzle/0014_grant_ticket_status_change.sql) で作業フェーズ・完了日時の更新を許可した。[0015](../platform-api/drizzle/0015_grant_ticket_attachment_delete.sql) で添付の削除日時の更新を許可した。[0016](../platform-api/drizzle/0016_grant_ticket_archive.sql) でチケットのアーカイブ日時の更新を許可した。[0017](../platform-api/drizzle/0017_grant_ticket_requests.sql) で申請状態の更新と差し戻し・却下理由の参照を許可した。[0018](../platform-api/drizzle/0018_ticket_operation_keys.sql) で履歴に操作ID・操作内容のハッシュ・一意索引・整合性制約・参照権限を追加した。実ファイルは[添付用ボリューム](../README.md#起票と添付資料)に保存する。バックアップにはDBと実ファイルの両方が必要。
 - [0023](../platform-api/drizzle/0023_register_employee.sql) は社員登録の再送判定用テーブル、登録列の権限、会社管理者資格の照合関数の実行権限を追加する。チーム作成権限の設定に使う0022が必要。
 - [0024](../platform-api/drizzle/0024_employee_invitations.sql) は招待・再設定トークンと発行・初回設定に必要な列の権限を追加する。既存の社員を招待したり、パスワードや所属を変更したりしない。
+- [0025](../platform-api/drizzle/0025_revoke_employee_sessions.sql) は共通基盤の社員セッション失効に必要な列の更新権限だけを追加する。適用だけで既存セッションは失効しない。
+- [0026](../platform-api/drizzle/0026_password_reset_operations.sql) は再設定の操作記録と共通基盤APIの列権限を追加する。未登録の申込みは記録せず、既存リンクや社員の設定も変えない。
 - DBのデータと `.env` はGitに含まれない。新しいDBには社員やチケットが入っていない。テストDBは停止すると空になる。
 
 ## 確認結果
+
+### 2027年1月1日（パスワード再設定の再確認）
+
+[追加の確認表](password-reset.md#再確認中の操作と拒否時の確認)に沿って3点を修正した。今回の修正にはAPI・DBの追加変更はない。
+
+- 起票・チケット詳細・申請詳細は[共通のダイアログ処理](../frontend/app/use-team-dialog.ts)を使う。再確認中はEscで閉じず、Enterで送信しない。同じ社員が引き続き操作できるときは入力・添付と編集位置を復元する。タブ復帰、ウィンドウ復帰、別タブ通知でフォーカスと選択方向を確認した。再確認中に保存が完了する場合も更新は1回で、再表示した内容とDBの値が一致した。
+- [再設定画面](../frontend/app/set-password/page.tsx)で確定後の応答を待つ間にブラウザの履歴で別のリンクへ戻っても、本人の別タブが再確認してログイン画面へ移動した。204が届く場合も応答を失った場合も、戻り先に前の操作の完了案内やエラーは出なかった。別のページに移動して文書を離れる場合も確認した。
+- 申込み、初回設定、再設定で403を受けたときは拒否と開き直し方を案内する。分離した本番用ビルドのChromeで実際のAPIの403を3画面とも確認した。開発環境では正規の公開元からの申込みで202を確認した。再設定で400・403・410を返すテストでは、別タブへの通知はなくログイン状態も維持された。
+
+修正前に6件で不具合を再現し、同じ処理を使う申請詳細を加えた7件を[ブラウザ回帰テスト](../frontend/test/tickets.browser.mjs)に追加した。3アプリの型・未使用検査、Lint、Drizzle履歴検査、本番用ビルドが通過した。フロント15件、共通パッケージ50件、共通基盤API 90件、ボードAPI 175件、Chrome一括127件の合計457件が合格。一括実行での失敗・スキップは0件。
+
+追加7件は新しい会社での各単独実行でも合格。申請詳細の最初の単独実行はログイン後の表示待ちで時間切れになり、別の会社で再実行した。起票者と起票方法の照合をテストに追加後、該当2件の単独実行と[関連13件の一括実行](../README.md#ブラウザ回帰テスト)にも合格した。再実行の件数は合計に含めていない。メールはMailpitで確認。外部SMTPへの配達とChrome以外のブラウザは未確認。
+
+### 2027年1月1日（パスワード再設定のレビュー後）
+
+[再設定の確認表](password-reset.md#修正時の確認表)と[コーディング規約](coding-standards.md#修正後のレビュー手順)を更新した。0026はテスト用DBで検証してから開発用DBに適用済み。
+
+- 同じブラウザでチーム一覧・ボード・完了済み・アーカイブ・起票申請を開き、別タブの再設定後に5画面ともログイン画面へ移動した。設定完了の204を受け取れなかった場合も同じ動作を確認した。別端末を想定した独立セッションでも画面復帰時に移動した。起票中に失効した場合はパネルが消え、同じ社員で権限が残るときは再確認中だけ隠れて下書きが残った。
+- 同じアドレスを登録した社員2人が各自で申し込み、Chromeの受付番号とMailpitの2通の本文が1対1で一致した。送信先と件名だけでメールを判断しない。
+- 申込みの応答を受け取れない状態を作った。開発環境で62秒後に同じ内容を再試行し、操作ID・受付番号は同じでDBの操作記録とメールは各1件。最初のリンクで設定が成功し、204の応答喪失後も新しいパスワードでログインできた。
+- 一括実行では先行テストの起票方法が残り、新規メンバーが起票パネルを開けなかった。テスト用社員だけに直接起票を許可し、本人のボード応答を確認してから起票するようテストを修正した。起票できない状態から個別付与する条件でも検証した。
+- 補助文字1,024文字のIDと、引用符やバックスラッシュを含む1,024文字のIDはそのまま送信できた。1,025文字は画面とAPIの両方で拒否し、Nginxの容量超過413と受付結果不明を分けた。
+- [DB結合テスト](../platform-api/app/api/auth/password-reset.integration.test.ts)で、同じ操作の再送と別の操作、発行抑止、SMTP失敗を区別した。再発行と旧リンクの使用のどちらが先行しても、確定・取消し後のリンクとセッションは期待どおりだった。
+- [送信元の検査](../platform-api/app/api/auth/password-request.test.ts)は初回設定・再設定・申込みの3経路で確認した。開発DBでも操作記録の参照・追記は共通基盤APIの3列に限り、ボードAPIには権限がないことを確認した。共通パッケージの通常テストに[Node.jsからの直接読込み](../packages/contracts/test/public-imports.mjs)を加えた。
+
+初回の修正時にはフロント15件、共通パッケージ50件（Node.js直接読込み1件を含む）、共通基盤API 90件、ボードAPI 175件、Chrome一括120件の合計450件が合格。変更した再設定6件と招待1件は新しい会社での単独実行にも合格した。単独実行や再試行は合計に含めていない。3アプリの型・未使用検査、Lint、Drizzle履歴検査、本番用ビルドも通過した。
+
+未確認はChrome以外のブラウザと外部SMTPへの配達。別端末はChromeの独立したブラウザコンテキストで確認した。別端末の画面は復帰時に再確認する。操作記録は現在自動削除しないため、運用時には件数と保持期間を確認する。
+
+### 2027年1月1日（パスワード再設定）
+
+[操作と合格条件](password-reset.md#操作と合格条件)に沿って、0025をテスト用DBで確認してから開発用DBに適用した。再設定を申し込む社員と手動確認用の社員は分けた。
+
+| 対象 | 確認結果 |
+| --- | --- |
+| 申込み | [DB結合テスト](../platform-api/app/api/auth/password-reset.integration.test.ts)で未登録・別会社・利用開始前・宛先不正も202。会社内で一致する利用開始済みの社員だけに送信した。登録先の指定や改行を含む入力は拒否した |
+| 同時実行・再発行 | DBのロック待ちを確認し、先行確定と取り消しを分けて検証した。直近1分間の発行後は送信を抑止し、再発行の失敗では元のリンクが残った。期限切れ、再利用、無効化済み、招待との取り違えを拒否した |
+| ログインと失効 | 開発環境のMailpitで受信し、Chromeで設定・ログインした。本人の既存セッションと旧パスワードが無効になり、別社員のセッションは有効だった。DBでは旧パスワードでのログインと再設定の両方の先着順を確認した |
+| 入力・復帰 | [Chromeの再設定4件](../frontend/test/tickets.browser.mjs)をそれぞれ新しいテスト会社で実行した。小画面、キーボード、改行、連打、設定リンクの切替、受付と設定の失敗を確認した。追加で受付202と更新204を実際に確定させてから応答を遮断し、再送されず新しいパスワードでログインできた |
+| 共通処理 | 招待の初回設定から参照する公開名を維持し、[契約テスト](../packages/contracts/src/invitations.test.ts)で検証した。3アプリの型・未使用検査、本番用ビルド、フロントのLint、Drizzle履歴検査に合格した |
+
+フロント15件、共通パッケージ47件、共通基盤API 78件、ボードAPI 175件、Chromeの一括実行118件が合格した。招待の公開名を維持する修正後は、本番用に再ビルドし、影響する招待・再設定18件も再実行した。再実行分は件数に含めていない。
+
+配信は開発用とテスト用のMailpitで確認した。外部SMTPでの配達とChrome以外での表示は未確認。応答後の配信処理はサーバー停止時に再開しない。届かない場合は1分以上あけて再度申し込む。
 
 ### 2026年12月31日（招待の送信結果表示）
 

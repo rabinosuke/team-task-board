@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 
 const key = "team-task-board-password-set";
 
-// 確定後の同じタブに表示期限だけを渡す。入力値や招待リンクは保存しない。
+// 確定後の同じタブに表示期限だけを渡す。入力値や設定リンクは保存しない。
 export function showPasswordSetOnLogin() {
   try {
     sessionStorage.setItem(key, String(Date.now() + 60000));

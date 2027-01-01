@@ -3781,7 +3781,7 @@ scenario("招待管理で送信応答より先に利用開始を確認したら�
     const link = new URL(await invitationLink(api, email));
     const token = new URLSearchParams(link.hash.slice(1)).get("invite");
     const chosen = crypto.randomUUID();
-    const activation = await guest.request.post(activateApi, { data: { token, password: chosen, confirmation: chosen } });
+    const activation = await guest.request.post(activateApi, { headers: { Origin: base }, data: { token, password: chosen, confirmation: chosen } });
     assert.equal(activation.status(), 204);
 
     // DBは確定済み。送信元の画面に204を返す前に、同じ発行回の利用開始を一覧で確認する。
@@ -3853,5 +3853,521 @@ scenario("招待管理で宛先の確認が取り消されたときは前回の�
     assert.equal(await status.filter({ hasText: expected }).count(), outcome === "不明" ? 1 : 0);
     assert.equal(posts, 1);
     await page.unroute(invitationApi);
+  }
+});
+
+const forgotApi = base + "/api/auth/forgot-password";
+const resetApi = base + "/api/auth/reset-password";
+const acceptedReset = "該当するアカウントがある場合、登録済みのメールアドレスに再設定メールを送信します";
+
+async function readReceipt(page) {
+  const text = await page.getByText(/^受付番号　/).innerText();
+  assert.match(text, /^受付番号　[0-9A-F]{4}(-[0-9A-F]{4}){2}$/);
+  return text;
+}
+
+async function resetLink(api, email, receipt) {
+  const mailbox = "http://localhost:8407/api/v1/";
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const messages = (await (await api.get(mailbox + "messages")).json()).messages;
+    const found = messages.filter(m => m.Subject === "Team Task Board パスワード再設定" &&
+      m.To.some(recipient => recipient.Address === email));
+    if (found.length) {
+      assert.equal(found.length, 1);
+      const mail = await (await api.get(mailbox + "message/" + found[0].ID)).json();
+      assert.ok(!mail.Text.includes(company));
+      assert.ok(mail.Text.includes(receipt));
+      const link = mail.Text.match(/http:\/\/localhost:3407\/set-password#reset=[\w-]{43}/)?.[0];
+      assert.ok(link);
+      return link;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail("再設定メールが届きませんでした");
+}
+
+async function enterResetCodes(page, employeeId, companyId = company) {
+  await page.goto(base + "/login", { waitUntil: "networkidle" });
+  await page.getByRole("link", { name: "パスワードを忘れた方" }).click();
+  await page.waitForURL(base + "/forgot-password", { waitUntil: "networkidle" });
+  await page.getByLabel("会社ID").fill(companyId);
+  await page.getByLabel("社員ID").fill(employeeId);
+}
+
+scenario("パスワード再設定の実メールから新しいパスワードでログインし、別端末と使用済みリンクを確認する", async ({ page, api, dialog, board, root }) => {
+  const { start, row, employeeCode, email } = await openInvitations(page, api);
+  await start.click();
+  await button(dialog, "招待メールを送る").click();
+  await row.getByText("設定待ち").waitFor();
+  const invite = new URL(await invitationLink(api, email));
+  const old = crypto.randomUUID(), chosen = crypto.randomUUID();
+  const browser = page.context().browser();
+  const guest = await browser.newContext({ viewport: { width: 360, height: 640 } });
+  const previous = await browser.newContext();
+  try {
+    const signup = await guest.newPage();
+    signup.setDefaultTimeout(12000);
+    const activate = await previous.request.post(activateApi, {
+      headers: { Origin: base }, data: { token: invite.hash.slice("#invite=".length), password: old, confirmation: old },
+    });
+    assert.equal(activate.status(), 204);
+    const credentials = { companyId: company, employeeId: employeeCode, password: old };
+    assert.equal((await previous.request.post(base + "/api/auth/login", { data: credentials })).status(), 200);
+    const sessionStatus = async ctx => (await ctx.request.get(base + "/api/auth/session")).status();
+    await enterResetCodes(signup, employeeCode);
+    await signup.getByLabel("社員ID").press("Enter");
+    await signup.getByText(acceptedReset, { exact: true }).waitFor();
+    const link = await resetLink(api, email, await readReceipt(signup));
+    assert.equal(await sessionStatus(previous), 200);
+    const directory = await (await api.get(employeeApi)).json();
+    const employee = directory.employees.find(row => row.employeeCode === employeeCode);
+    await changeRole(page, root, employee.employeeId, "add");
+    // 先行ケースで起票方法が変わっても、この社員は必ず下書きの途中で失効を確認できる。
+    await updateSettings({ api, root }, {}, [{ employeeId: employee.employeeId, code: "create_direct", granted: true }]);
+    assert.equal((await guest.request.post(base + "/api/auth/login", { data: credentials })).status(), 200);
+    const viewer = await (await guest.request.get(root + "/board")).json();
+    assert.equal(viewer.team.viewerEmployeeId, employee.employeeId);
+    assert.equal(viewer.team.ticketPermissions.mode, "direct");
+    const tab = await guest.newPage(), device = await previous.newPage();
+    for (const other of [tab, device]) {
+      other.setDefaultTimeout(12000);
+      await other.goto(board, { waitUntil: "networkidle" });
+      await button(other, "＋ 新規起票").click();
+      await panel(other).locator('[name="title"]').fill("再設定前の下書き");
+    }
+    let posts = 0;
+    signup.on("request", req => { if (req.url() === resetApi) posts++; });
+    await signup.goto(link, { waitUntil: "networkidle" });
+    await signup.getByRole("heading", { name: "パスワード再設定", exact: true }).waitFor();
+    await signup.reload({ waitUntil: "networkidle" });
+    const first = signup.getByLabel("新しいパスワード"), repeat = signup.getByLabel("確認用パスワード");
+    await first.fill(chosen);
+    await repeat.fill(old);
+    await button(signup, "設定する").click();
+    await signup.getByText("パスワードが一致しません。").waitFor();
+    assert.ok(await repeat.evaluate(el => el === document.activeElement));
+    assert.equal(posts, 0);
+    await repeat.fill(chosen);
+    await repeat.press("Enter");
+    const notice = signup.getByText("パスワードを設定しました", { exact: true });
+    await notice.waitFor();
+    assert.equal(posts, 1);
+    assert.equal(signup.url(), base + "/login");
+    // 通知で同一ブラウザの別タブを、復帰で別端末をそれぞれ再確認する。
+    await tab.waitForURL(base + "/login");
+    await device.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await device.waitForURL(base + "/login");
+    for (const other of [tab, device]) {
+      assert.equal(await panel(other).count(), 0);
+      assert.equal(await other.getByRole("button", { name: /新規起票/ }).count(), 0);
+    }
+    await signup.reload({ waitUntil: "networkidle" });
+    assert.ok(!await notice.isVisible());
+    assert.equal(await sessionStatus(guest), 401);
+    assert.equal(await sessionStatus(previous), 401);
+    assert.equal(await sessionStatus(page.context()), 200);
+    assert.equal((await previous.request.post(base + "/api/auth/login", { data: credentials })).status(), 401);
+    await signup.getByLabel("会社ID").fill(company);
+    await signup.getByLabel("社員ID").fill(employeeCode);
+    await signup.getByLabel("パスワード", { exact: true }).fill(chosen);
+    await button(signup, "ログイン").click();
+    await signup.getByRole("heading", { name: "チーム一覧", exact: true }).waitFor();
+    await signup.goto(link, { waitUntil: "networkidle" });
+    await first.fill(old);
+    await repeat.fill(old);
+    await button(signup, "設定する").click();
+    await signup.getByText(/リンクが無効/).waitFor();
+    assert.equal(await signup.locator("input").count(), 0);
+    await signup.getByRole("link", { name: "再設定を申し込む" }).click();
+    await signup.getByRole("heading", { name: "パスワード再設定の申込み" }).waitFor();
+    assert.equal(await sessionStatus(guest), 200);
+  } finally {
+    await previous.close();
+    await guest.close();
+  }
+});
+
+scenario("パスワード再設定の申込みで改行・空欄・即時の入力不備と通信断から復帰する", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 420 });
+  const sent = [], keys = [];
+  await page.route(forgotApi, route => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    sent.push(route.request().postDataJSON());
+    if (sent.length === 1) return route.fulfill({ status: 400 });
+    if (sent.length === 2) return route.abort();
+    return route.fulfill({ status: 202 });
+  });
+  await enterResetCodes(page, "002", "0001");
+  const field = page.getByLabel("社員ID"), submit = button(page, "再設定メールを送る");
+  for (const type of ["paste", "drop", "beforeinput"]) {
+    await field.fill("002");
+    await field.evaluate((el, event) => {
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", "0\n03");
+      const opts = { bubbles: true, cancelable: true };
+      el.dispatchEvent(event === "paste" ? new ClipboardEvent(event, { ...opts, clipboardData: transfer })
+        : event === "drop" ? new DragEvent(event, { ...opts, dataTransfer: transfer })
+        : new InputEvent(event, { ...opts, data: "0\n03" }));
+    }, type);
+    assert.equal(await field.inputValue(), "");
+    await submit.click();
+  }
+  await field.fill("　");
+  await submit.click();
+  await page.getByText("社員IDを1行で入力してください。").waitFor();
+  assert.equal(sent.length, 0);
+  await field.fill("002");
+  await submit.dblclick({ delay: 80 });
+  await page.getByText(/修正すると再度申し込めます/).waitFor();
+  assert.ok(await submit.isDisabled());
+  assert.equal(await field.inputValue(), "002");
+  assert.deepEqual(sent, [{ companyId: "0001", employeeId: "002" }]);
+  await field.fill(" 003 ");
+  await submit.dblclick({ delay: 80 });
+  await page.getByText(/受付結果を確認できません/).waitFor();
+  const receipt = await readReceipt(page);
+  await page.keyboard.press("Enter");
+  assert.ok(await field.isDisabled());
+  assert.equal(sent.length, 2);
+  await button(page, "入力を見直す").click();
+  assert.equal(sent.length, 2);
+  assert.ok(await page.getByLabel("会社ID").evaluate(el => el === document.activeElement));
+  await field.press("Enter");
+  const feedback = page.getByText(acceptedReset, { exact: true });
+  await feedback.waitFor();
+  assert.ok(await feedback.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 0));
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[1], { companyId: "0001", employeeId: " 003 " });
+  assert.deepEqual(sent[2], sent[1]);
+  assert.ok(keys[0] && keys[1] && keys[0] !== keys[1]);
+  assert.equal(keys[1], keys[2]);
+  assert.equal(await readReceipt(page), receipt);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole("link", { name: "もう一度申し込む" }).click();
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "");
+  await page.getByLabel("会社ID").fill("0001");
+  await field.fill(" 003 ");
+  await submit.click();
+  await feedback.waitFor();
+  assert.notEqual(keys[2], keys[3]);
+});
+
+scenario("パスワード再設定の申込みは応答保留中の再送と離脱を防ぎ、未登録でも同じ案内を出す", async ({ page }) => {
+  const sent = Promise.withResolvers(), release = Promise.withResolvers();
+  let requests = 0;
+  await page.route(forgotApi, async route => {
+    requests++;
+    const response = await route.fetch();
+    sent.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await enterResetCodes(page, "unknown-" + crypto.randomUUID());
+  const submit = button(page, "再設定メールを送る");
+  await submit.click();
+  assert.equal(await sent.promise, 202);
+  await page.locator("form").evaluate(el => el.requestSubmit());
+  await page.keyboard.press("Enter");
+  assert.ok(await page.getByLabel("会社ID").isDisabled());
+  assert.equal(await page.getByText("ログイン画面へ").getAttribute("href"), null);
+  const warning = page.waitForEvent("dialog");
+  page.once("dialog", d => d.dismiss());
+  const reloading = page.reload().catch(() => {});
+  assert.equal((await warning).type(), "beforeunload");
+  await reloading;
+  release.resolve();
+  await page.getByText(acceptedReset, { exact: true }).waitFor();
+  assert.equal(requests, 1);
+});
+
+scenario("パスワード再設定のリンク切替で前の入力を消し、設定結果不明と無効を区別する", async ({ page }) => {
+  const first = page.getByLabel("新しいパスワード"), repeat = page.getByLabel("確認用パスワード");
+  const chosen = await enterInitialPassword(page);
+  const secret = crypto.randomUUID() + "x".repeat(7);
+  await page.goto(base + "/set-password#reset=" + secret);
+  await page.getByRole("heading", { name: "パスワード再設定", exact: true }).waitFor();
+  assert.equal(await first.inputValue(), "");
+  assert.equal(await repeat.inputValue(), "");
+  let posts = 0;
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route(resetApi, async route => {
+    assert.ok(route.request().postDataJSON().token === secret);
+    posts++;
+    if (posts === 1) {
+      pending.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503 });
+    }
+    return route.fulfill({ status: 410 });
+  });
+  await first.fill(chosen);
+  await repeat.fill(chosen);
+  await button(page, "設定する").click();
+  await pending.promise;
+  await page.locator("form").evaluate(el => el.requestSubmit());
+  assert.ok(await first.isDisabled());
+  release.resolve();
+  await page.getByText(/設定結果を確認できません/).waitFor();
+  await page.keyboard.press("Enter");
+  await button(page, "入力を見直す").click();
+  assert.equal(posts, 1);
+  assert.ok(await first.inputValue() === chosen);
+  await button(page, "設定する").click();
+  await page.getByText(/リンクが無効/).waitFor();
+  assert.equal(await first.count(), 0);
+  assert.equal(posts, 2);
+  await page.goto(base + "/set-password#reset=broken");
+  await page.getByRole("link", { name: "再設定を申し込む" }).waitFor();
+  assert.equal(await first.count(), 0);
+});
+
+scenario("パスワード再設定でIDの上限と容量超過を区別し、修正後だけ送信できる", async ({ page, api }) => {
+  const limit = "𠮷".repeat(1024);
+  let sent = 0;
+  page.on("request", req => { if (req.url() === forgotApi) sent++; });
+  await enterResetCodes(page, limit + "0");
+  const field = page.getByLabel("社員ID"), submit = button(page, "再設定メールを送る");
+  await submit.click();
+  await page.getByText("社員IDは1024文字以内で入力してください。").waitFor();
+  assert.equal(sent, 0);
+  assert.equal(await field.inputValue(), limit + "0");
+  await page.route(forgotApi, route => route.fulfill({ status: 413 }), { times: 1 });
+  await field.fill("001");
+  await submit.click();
+  await page.getByText(/入力が大きすぎる/).waitFor();
+  assert.ok(await submit.isDisabled());
+  assert.equal(await page.getByText(/受信箱/).count(), 0);
+  await field.fill(limit);
+  const request = page.waitForRequest(forgotApi);
+  await submit.click();
+  assert.equal((await request).postDataJSON().employeeId, limit);
+  await page.getByText(acceptedReset, { exact: true }).waitFor();
+  await readReceipt(page);
+  assert.equal(sent, 2);
+  for (const [employeeId, status] of [["\"\\".repeat(512), 202], [limit + "0", 400], ["字".repeat(350000), 413]]) {
+    const response = await api.post(forgotApi, {
+      headers: { Origin: base, "Idempotency-Key": crypto.randomUUID() },
+      data: { companyId: company, employeeId },
+    });
+    assert.equal(response.status(), status);
+  }
+});
+
+scenario("パスワード再設定に備え、ボード復帰時の再確認中だけ起票を隠し、本人なら下書きを維持する", async ({ page, board, dialog }) => {
+  await button(page, "＋ 新規起票").click();
+  const field = dialog.locator('[name="title"]');
+  await field.fill("復帰前の下書き");
+  const release = Promise.withResolvers();
+  await page.route(board + "**", async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByRole("status").filter({ hasText: "最新の情報を読み込み中…" }).waitFor();
+    assert.ok(!await field.isVisible());
+  } finally {
+    release.resolve();
+  }
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "復帰前の下書き");
+});
+
+async function pauseBoard(page, board, dialog) {
+  const release = Promise.withResolvers();
+  const pending = page.getByRole("status").filter({ hasText: "最新の情報を読み込み中…" });
+  await page.route(board + "**", async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await pending.waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    const modal = await page.locator("dialog:modal").count();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    assert.equal(modal, 0, "再確認中はネイティブのモーダルも解除する");
+  } finally {
+    release.resolve();
+  }
+  await pending.waitFor({ state: "hidden" });
+  await dialog.waitFor();
+}
+
+async function selectDraft(field) {
+  await field.focus();
+  await field.evaluate(el => el.setSelectionRange(1, 4, "backward"));
+}
+
+async function checkDraft(field, value) {
+  assert.equal(await field.inputValue(), value);
+  assert.deepEqual(await field.evaluate(el =>
+    [el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection]), [true, 1, 4, "backward"]);
+}
+
+async function checkCreationMode({ api, root }, actor, code, mode) {
+  const { employees } = await (await api.get(employeeApi)).json();
+  const target = employees.find(row => row.employeeCode === code);
+  assert.ok(target);
+  const result = await actor.request.get(root + "/board");
+  assert.equal(result.status(), 200);
+  const { team } = await result.json();
+  assert.equal(team.viewerEmployeeId, target.employeeId);
+  assert.equal(team.ticketPermissions.mode, mode);
+}
+
+scenario("再確認中のEscで起票の下書きと添付を消さず、編集位置も復元する", async ctx => {
+  const { page, board, dialog } = ctx;
+  await checkCreationMode(ctx, page, "leader", "direct");
+  const sent = [];
+  page.on("request", request => { if (request.method() === "POST") sent.push(request.url()); });
+  await button(page, "＋ 新規起票").click();
+  const title = dialog.locator('[name="title"]'), description = dialog.locator('[name="description"]');
+  const file = dialog.locator('[name="attachments"]');
+  await title.fill("再確認前のタイトル");
+  await description.fill("本文の下書き");
+  await file.setInputFiles(sample);
+  for (const field of [title, description]) {
+    const value = await field.inputValue();
+    await selectDraft(field);
+    await pauseBoard(page, board, dialog);
+    await checkDraft(field, value);
+    assert.deepEqual(await file.evaluate(el => Array.from(el.files, f => f.name)), [sample.name]);
+  }
+  assert.equal(sent.length, 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await button(page, "＋ 新規起票").click();
+  assert.equal(await title.inputValue(), "");
+  assert.equal(await file.evaluate(el => el.files.length), 0);
+});
+
+scenario("再確認中のEscでチケット詳細の編集を破棄しない", async ({ page, board, dialog, create, open }) => {
+  const title = "再確認中の編集" + crypto.randomUUID();
+  await create(title);
+  await open(title);
+  await button(dialog, "編集").click();
+  const input = dialog.locator('[name="title"]');
+  await input.fill("変更前の下書き");
+  await selectDraft(input);
+  await pauseBoard(page, board, dialog);
+  await checkDraft(input, "変更前の下書き");
+  await page.keyboard.press("Escape");
+  await button(dialog, "編集").waitFor();
+});
+
+scenario("再設定の確定後に応答を待たず履歴で戻っても別タブの失効を通知する", async ({ page, api, dialog }) => {
+  const { start, row, employeeCode, email } = await openInvitations(page, api);
+  await start.click();
+  await button(dialog, "招待メールを送る").click();
+  await row.getByText("設定待ち").waitFor();
+  const invite = new URL(await invitationLink(api, email));
+  const guest = await page.context().browser().newContext();
+  guest.setDefaultTimeout(10000);
+  const release = Promise.withResolvers();
+  try {
+    const password = crypto.randomUUID();
+    assert.equal((await guest.request.post(activateApi, {
+      headers: { Origin: base }, data: { token: invite.hash.slice("#invite=".length), password, confirmation: password },
+    })).status(), 204);
+    assert.equal((await guest.request.post(base + "/api/auth/login", {
+      data: { companyId: company, employeeId: employeeCode, password },
+    })).status(), 200);
+    const tab = await guest.newPage(), reset = await guest.newPage();
+    await tab.goto(base + "/", { waitUntil: "networkidle" });
+    await tab.getByRole("heading", { name: "チーム一覧" }).waitFor();
+    await enterResetCodes(reset, employeeCode);
+    await button(reset, "再設定メールを送る").click();
+    await reset.getByText(acceptedReset).waitFor();
+    const link = await resetLink(api, email, await readReceipt(reset));
+    // 同じ文書の別用途のリンクに戻る。戻り先に完了表示やパスワードを持ち込まない。
+    await reset.goto(invite.href, { waitUntil: "networkidle" });
+    await reset.goto(link, { waitUntil: "networkidle" });
+    const committed = Promise.withResolvers();
+    await reset.route(resetApi, async route => {
+      const response = await route.fetch();
+      committed.resolve(response.status());
+      await release.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    const next = crypto.randomUUID();
+    await reset.getByLabel("新しいパスワード").fill(next);
+    await reset.getByLabel("確認用パスワード").fill(next);
+    await button(reset, "設定する").click();
+    assert.equal(await committed.promise, 204);
+    await reset.goBack({ waitUntil: "commit" });
+    await reset.getByRole("heading", { name: "初回パスワード設定", exact: true }).waitFor();
+    assert.equal((await guest.request.get(base + "/api/auth/session")).status(), 401);
+    release.resolve();
+    await tab.waitForURL(base + "/login");
+    assert.equal(await reset.getByLabel("新しいパスワード").inputValue(), "");
+    assert.ok(reset.url() === invite.href);
+    assert.equal(await reset.getByText("パスワードを設定しました").count(), 0);
+  } finally {
+    release.resolve();
+    await guest.close();
+  }
+});
+
+for (const [label, path] of [["再設定申込み", forgotApi], ["再設定", resetApi], ["初回設定", activateApi]]) {
+  scenario("送信元の拒否を結果不明と区別する " + label, async ({ page }) => {
+    let calls = 0;
+    await page.route(path, route => {
+      calls++;
+      return route.fulfill({ status: 403 });
+    });
+    if (path === forgotApi) {
+      await enterResetCodes(page, "001");
+      await button(page, "再設定メールを送る").click();
+    } else {
+      const purpose = path === resetApi ? "reset" : "invite";
+      await page.goto(base + "/set-password#" + purpose + "=" + "a".repeat(43), { waitUntil: "networkidle" });
+      const value = crypto.randomUUID();
+      await page.getByLabel("新しいパスワード").fill(value);
+      await page.getByLabel("確認用パスワード").fill(value);
+      await button(page, "設定する").click();
+    }
+    const alert = page.locator("main [role=alert]");
+    await alert.waitFor();
+    assert.match(await alert.innerText(), /このページからの送信は許可されていません/);
+    assert.ok(await alert.evaluate(el => document.activeElement === el));
+    assert.equal(await page.getByText(/受付番号|受信箱|結果を確認できません|ログインをお試し/).count(), 0);
+    await page.keyboard.press("Enter");
+    assert.equal(calls, 1);
+    await page.getByRole("link", { name: "ログイン画面へ" }).click();
+    await page.waitForURL(base + "/login");
+  });
+}
+
+scenario("再確認中のEscで起票申請の差し戻し理由を消さない", async ctx => {
+  const { page, root, member, dialog, board, get } = ctx;
+  const applicant = await member("one");
+  const { creationMode } = (await get("/settings")).rules;
+  if (creationMode !== "approval_required") await updateSettings(ctx, { creationMode: "approval_required" });
+  try {
+    await checkCreationMode(ctx, applicant, "one", "request");
+    const title = "申請の再確認" + crypto.randomUUID();
+    const response = await applicant.request.post(root + "/tickets", {
+      headers: { "Idempotency-Key": crypto.randomUUID() }, multipart: { title, expectedMode: "request" },
+    });
+    assert.equal(response.status(), 201);
+    const id = (await response.json()).ticket.id;
+    const requests = board.replace(/board$/, "requests");
+    await page.goto(requests, { waitUntil: "networkidle" });
+    await button(page, title).click();
+    await button(dialog, "差し戻す").click();
+    const field = dialog.locator('[name="reason"]');
+    await field.fill("説明を追記してください");
+    await selectDraft(field);
+    await pauseBoard(page, requests, dialog);
+    await checkDraft(field, "説明を追記してください");
+    assert.equal((await get("/requests/" + id)).request.status, "pending");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  } finally {
+    if (creationMode !== "approval_required") await updateSettings(ctx, { creationMode });
   }
 });

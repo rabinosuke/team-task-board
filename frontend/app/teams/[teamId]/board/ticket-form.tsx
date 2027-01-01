@@ -1,7 +1,7 @@
 // ブラウザ側でボタン操作やパネルの開閉を扱えるようにする。
 "use client";
-// HTMLのdialog要素をJavaScriptから操作するために使う。
 import { useLayoutEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
 import { readTicketForm } from "./read-ticket-form";
 import AssigneeOptions from "./assignee-options";
@@ -58,9 +58,8 @@ export default function TicketForm({
 }: TicketFormProps) {
   // 別チームのフォームが非表示で残っていても、ラベルと入力欄のIDを重複させない。
   const formId = useId();
-  // 起票パネルのHTML要素を参照するための変数。
-  // 画面にパネルが作られるまではnullにしておく。
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const panelRef = useTeamDialog(open);
   // ボードの表示を更新するために使う。
   const router = useRouter();
   // APIへの送信中かどうかを管理する。
@@ -80,13 +79,12 @@ export default function TicketForm({
   const generation = useRef(0);
   useLayoutEffect(() => {
     const form = formRef.current;
-    const panel = panelRef.current;
     const atOpen = generation.current;
     return () => {
       generation.current = atOpen + 1;
       operationId.current = null;
       refreshAfterClose.current = false;
-      panel?.close();
+      setOpen(false);
       resetInputs(form);
       setIsSubmitting(false);
       setErrorMessage("");
@@ -99,7 +97,7 @@ export default function TicketForm({
     resetInputs(formRef.current);
     operationId.current = null;
     setErrorMessage("");
-    panelRef.current?.close();
+    setOpen(false);
     // 送信を拒否されても入力は破棄せず、閉じた時点でボタンと候補を更新する。
     if (refreshAfterClose.current) router.refresh();
     refreshAfterClose.current = false;
@@ -108,7 +106,7 @@ export default function TicketForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     // 自動送信を止め、フォーム内の入力欄を取得する。
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || !panelRef.current?.open) return;
     const form = event.currentTarget;
     const formData = readTicketForm(form, mode);
     if (!formData) return;
@@ -163,7 +161,7 @@ export default function TicketForm({
         onClick={() => {
           setNotice(null);
           setErrorMessage("");
-          panelRef.current?.showModal();
+          setOpen(true);
         }}
         className="cursor-pointer rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
       >
@@ -188,7 +186,7 @@ export default function TicketForm({
         onCancel={(event) => {
           // 送信中にEscapeで閉じて結果を見失わないようにする。
           event.preventDefault();
-          if (!isSubmitting) closeForm();
+          if (event.currentTarget.open && !isSubmitting) closeForm();
         }}
         className="m-0 ml-auto h-dvh max-h-none w-full max-w-md p-6 backdrop:bg-black/40"
       >
