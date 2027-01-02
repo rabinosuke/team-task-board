@@ -1,3 +1,5 @@
+import { hasLineBreak } from "@team-task-board/validation/visible-text";
+
 // 起票と編集で共通の3項目。期限は時刻を持たない日付。
 export const EDIT_FIELDS = ["title", "description", "dueDate"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
@@ -65,15 +67,20 @@ export const MAX_CONTENT_BYTES = 1_000_000;
 export const CONTENT_LIMIT_ERROR = "タイトルと説明の合計は1MBまでです。長い文章は添付資料にしてください。";
 
 export function checkTicketContent(input: TicketContent, previous?: TicketContent) {
-  const title = input.title.trim();
+  // 既存の複数行タイトルは、変更前の値と完全に同じ場合だけそのまま保存する。
+  const legacy = hasLineBreak(input.title);
+  if (legacy && input.title !== previous?.title) {
+    return { ok: false, field: "title", message: "タイトルは改行を含めずに入力してください。" } as const;
+  }
+  const title = legacy ? input.title : input.title.trim();
   const description = input.description?.trim() || null;
   const dueDate = input.dueDate?.trim() || null;
-  if (!title) return { ok: false, message: "タイトルを入力してください" } as const;
+  if (!title.trim()) return { ok: false, field: "title", message: "タイトルを入力してください" } as const;
   // 導入前に作成した長文は、サイズを増やさず修正・短縮できる。
   const limit = previous ? Math.max(MAX_CONTENT_BYTES, contentBytes(previous.title, previous.description)) : MAX_CONTENT_BYTES;
-  if (contentBytes(title, description) > limit) return { ok: false, message: CONTENT_LIMIT_ERROR } as const;
+  if (contentBytes(title, description) > limit) return { ok: false, field: "description", message: CONTENT_LIMIT_ERROR } as const;
   if (dueDate && !isDate(dueDate)) {
-    return { ok: false, message: "正しい期限を入力してください。" } as const;
+    return { ok: false, field: "dueDate", message: "正しい期限を入力してください。" } as const;
   }
   return { ok: true, value: { title, description, dueDate } } as const;
 }

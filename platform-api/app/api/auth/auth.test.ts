@@ -35,3 +35,14 @@ test("認証失敗と依存先の障害を区別する", async () => {
   expect(result.status).toBe(401);
   expect(await result.json()).toEqual({ authenticated: false });
 });
+
+test("単一行のログイン情報に改行があれば認証処理に渡さない", async () => {
+  for (const field of ["companyId", "employeeId", "password"]) {
+    for (const newline of ["\r", "\n", "\u2028", "\u2029"]) {
+      const body = { companyId: "C", employeeId: "E", password: "test", [field]: "A" + newline + "B" };
+      const result = await POST(new Request("http://platform/api/auth/login", { method: "POST", body: JSON.stringify(body) }));
+      expect(result.status).toBe(400);
+    }
+  }
+  expect(authenticateEmployee).not.toHaveBeenCalled();
+});

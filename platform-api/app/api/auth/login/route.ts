@@ -1,5 +1,5 @@
 import { authResponse } from "@/platform/auth/auth-response";
-import { EMPLOYEE_SESSION_COOKIE_NAME } from "@team-task-board/contracts/auth";
+import { EMPLOYEE_SESSION_COOKIE_NAME, isLoginField } from "@team-task-board/contracts/auth";
 import { NextResponse } from "next/server";
 import { createLoginSession } from "@/platform/auth/create-employee-session";
 
@@ -29,11 +29,7 @@ async function login(request: Request) {
   const { companyId, employeeId, password } =
     body as Record<string, unknown>;
 
-  if (
-    typeof companyId !== "string" || companyId === "" ||
-    typeof employeeId !== "string" || employeeId === "" ||
-    typeof password !== "string" || password === ""
-  ) {
+  if (!isLoginField(companyId) || !isLoginField(employeeId) || !isLoginField(password)) {
     return NextResponse.json(
       { message: "会社ID・社員ID・パスワードを入力してください。" },
       { status: 400 },

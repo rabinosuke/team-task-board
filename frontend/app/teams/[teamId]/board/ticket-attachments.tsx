@@ -4,7 +4,7 @@ import {
   ATTACHMENT_ACCEPT, ATTACHMENT_LABELS, MAX_ATTACHMENT_MB, MAX_ATTACHMENTS,
   checkAttachments, type TicketAttachment,
 } from "@team-task-board/board-contracts/attachments";
-import { fetchTicketAttachment, type AttachmentChange } from "./ticket-api";
+import { fetchTicketAttachment, type AttachmentAddition, type AttachmentChange } from "./ticket-api";
 import TicketTime from "./ticket-time";
 
 // 起票時の上限と同じく1MBを100万バイトで扱う。
@@ -31,22 +31,32 @@ type Props = {
   clearNotice: () => void;
   onCheck?: () => void;
 } & (
-  | { source?: "tickets"; canAdd: boolean; onChange: (change: AttachmentChange) => Promise<"retry" | void>; onUnavailable?: never }
-  | { source: "requests"; canAdd: false; onChange?: never; onUnavailable: () => void }
+  | {
+    source?: "tickets"; canAdd: boolean; onUnavailable?: never;
+    addition: AttachmentAddition | null; setAddition: (value: AttachmentAddition | null) => void;
+    onChange: (change: AttachmentChange) => Promise<"retry" | void>;
+  }
+  | { source: "requests"; canAdd: false; addition?: never; setAddition?: never; onChange?: never; onUnavailable: () => void }
 );
 
 export default function TicketAttachments({
-  source, teamId, ticketId, attachments, canAdd, saving, notice, clearNotice, onChange, onUnavailable, onCheck,
+  source, teamId, ticketId, attachments, canAdd, addition, setAddition, saving, notice, clearNotice, onChange, onUnavailable, onCheck,
 }: Props) {
   const { checkpoint } = useTeamAccess();
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [selection, setPending] = useState<AttachmentChange | null>(null);
-  const uncertain = useRef(false);
-  const target = selection?.type === "delete"
+  // 追加は詳細を取り直しても同じ操作を維持する。削除確認は表示中の一覧に限る。
+  const [selection, setPending] = useState<Exclude<AttachmentChange, AttachmentAddition> | { type: "unavailable"; attachmentId: string } | null>(null);
+  const target = selection
     ? attachments.find(file => file.id === selection.attachmentId && file.canDelete) : undefined;
-  const pending = selection?.type === "delete" ? (target ? selection : null) : canAdd ? selection : null;
+  // 操作を破棄し、権限が戻ったら案内も消す。再選択まで削除は確定できない。
+  if (selection?.type === "delete" && !target) {
+    setPending({ type: "unavailable", attachmentId: selection.attachmentId });
+  } else if (selection?.type === "unavailable" && target) {
+    setPending(null);
+  }
+  const pending = selection?.type === "delete" && target ? selection : canAdd ? addition : null;
   const picker = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -55,11 +65,15 @@ export default function TicketAttachments({
     if (pending) cancelButton.current?.focus();
   }, [pending]);
 
-  function cancelChange() {
-    if (uncertain.current) onCheck?.();
-    uncertain.current = false;
+  function finishChange() {
+    if (pending?.type === "add") setAddition?.(null);
     setPending(null);
     heading.current?.focus({ preventScroll: true });
+  }
+
+  function cancelChange() {
+    if (pending?.type === "add") onCheck?.();
+    finishChange();
   }
 
   const remaining = MAX_ATTACHMENTS - attachments.length;
@@ -78,15 +92,13 @@ export default function TicketAttachments({
       setError(result.message);
       return;
     }
-    uncertain.current = false;
-    setPending({ type: "add", files, operationId: crypto.randomUUID() });
+    setAddition?.({ type: "add", files, operationId: crypto.randomUUID() });
   }
 
   async function confirmChange() {
     if (!pending || busy || !onChange) return;
     // 通信障害時は同じファイルと操作IDで手動再送できるようにする。
-    uncertain.current = await onChange(pending) === "retry";
-    if (!uncertain.current) cancelChange();
+    if (await onChange(pending) !== "retry") finishChange();
   }
 
   // パネルを閉じたあとに、取得中だった別のファイルを保存しない。
@@ -168,7 +180,7 @@ export default function TicketAttachments({
             : `${ATTACHMENT_LABELS} ／ 1件${MAX_ATTACHMENT_MB}MBまで ／ あと${remaining}件`}
         </p>
       )}
-      {selection?.type === "delete" && !target && <p role="status">この資料は削除できなくなりました。</p>}
+      {selection?.type === "unavailable" && <p role="status">この資料は削除できなくなりました。</p>}
       {pending && (
         <div
           className="mt-3 rounded-lg border border-slate-300 p-3 text-sm dark:border-slate-600"

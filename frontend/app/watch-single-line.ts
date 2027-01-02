@@ -1,3 +1,5 @@
+import { hasLineBreak } from "@team-task-board/contracts/employee-registration";
+
 // ブラウザが単一行入力の改行を変換する前に扱う。以前の入力を送信しないため、画面側で再入力を求める。
 export function watchSingleLine(node: HTMLElement, reject: (input: HTMLInputElement) => void) {
   function check(event: Event) {
@@ -6,7 +8,7 @@ export function watchSingleLine(node: HTMLElement, reject: (input: HTMLInputElem
     const text = event instanceof ClipboardEvent ? event.clipboardData?.getData("text/plain")
       : event instanceof DragEvent ? event.dataTransfer?.getData("text/plain")
       : event instanceof InputEvent ? event.data : null;
-    if (!text || !/[\r\n\u2028\u2029]/u.test(text)) return;
+    if (!text || !hasLineBreak(text)) return;
     event.preventDefault();
     reject(input);
   }

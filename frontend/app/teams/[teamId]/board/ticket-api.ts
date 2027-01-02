@@ -128,9 +128,8 @@ async function patchTicket(
   return { status: response.status, ticket: readSelectedTicket(await response.json(), ticketId) };
 }
 
-export type AttachmentChange =
-  | { type: "add"; files: File[]; operationId: string }
-  | { type: "delete"; attachmentId: string };
+export type AttachmentAddition = { type: "add"; files: File[]; operationId: string };
+export type AttachmentChange = AttachmentAddition | { type: "delete"; attachmentId: string };
 
 export async function sendAttachmentChange(teamId: string, ticketId: string, change: AttachmentChange) {
   const url = `${ticketUrl(teamId, ticketId)}/attachments`;

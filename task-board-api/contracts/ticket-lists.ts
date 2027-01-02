@@ -42,7 +42,7 @@ function readTicketList<T extends TicketSummary>(
     !("viewerEmployeeId" in team) || !isUuid(team.viewerEmployeeId) ||
     !body || typeof body !== "object" || !("tickets" in body) ||
     !Array.isArray(body.tickets) || !body.tickets.every(isEntry) ||
-    new Set(body.tickets.map((ticket) => ticket.id)).size !== body.tickets.length
+    new Set(body.tickets.map((ticket) => ticket.id.toLowerCase())).size !== body.tickets.length
   ) {
     throw new Error("チケット一覧の応答形式が正しくありません");
   }

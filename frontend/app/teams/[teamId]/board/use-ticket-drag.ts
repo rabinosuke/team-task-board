@@ -11,7 +11,7 @@ type Notice = { error: boolean; text: string };
 
 export function useTicketDrag(teamId: string, labels: Record<string, string>) {
   const router = useRouter();
-  const { reload, checkpoint } = useTeamAccess();
+  const { reload, checkpoint, refreshingDetail } = useTeamAccess();
   const active = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
@@ -36,9 +36,9 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
   function cardProps(ticket: BoardTicket) {
     return {
       disabled: busy,
-      draggable: ticket.canChangeStatus && !busy,
+      draggable: ticket.canChangeStatus && !busy && !refreshingDetail,
       onDragStart(event: DragEvent) {
-        if (!ticket.canChangeStatus || busy) {
+        if (!ticket.canChangeStatus || busy || refreshingDetail) {
           event.preventDefault();
           return;
         }
@@ -91,7 +91,7 @@ export function useTicketDrag(teamId: string, labels: Record<string, string>) {
   }
 
   function dropProps(target: WorkStatus, rowId?: string | null) {
-    if (!source || busy || !canDropTicket(source, target, rowId)) return {};
+    if (!source || busy || refreshingDetail || !canDropTicket(source, target, rowId)) return {};
     return {
       "data-drop": hover === target ? "active" : "allowed",
       onDragOver(event: DragEvent) {

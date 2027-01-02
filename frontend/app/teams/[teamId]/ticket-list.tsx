@@ -1,5 +1,6 @@
 "use client";
 
+import { useListFocus } from "./use-list-focus";
 import { useLayoutEffect, useRef, useState } from "react";
 import { WORK_STATUS_LABELS, type ArchivedTicketsResponse, type CompletedTicketsResponse } from "@team-task-board/board-contracts/tickets";
 import { TicketInfo } from "./board/ticket-card";
@@ -11,6 +12,7 @@ type Props = (CompletedTicketsResponse | ArchivedTicketsResponse) & { source: "c
 export default function TicketList({ team, tickets, source }: Props) {
   const archived = source === "archived";
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const returnFocus = useListFocus(tickets);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
 
@@ -20,9 +22,8 @@ export default function TicketList({ team, tickets, source }: Props) {
 
   function closeDetail() {
     setSelectedId(null);
-    // 再開やアーカイブ解除で一覧から外れたときもキーボードで操作を続けられるようにする。
-    const target = opener.current?.isConnected ? opener.current : heading.current;
-    target?.focus();
+    const button = opener.current;
+    returnFocus(() => button?.isConnected && !button.disabled ? button : heading.current);
     opener.current = null;
   }
 

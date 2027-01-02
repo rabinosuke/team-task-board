@@ -2,7 +2,7 @@ import { isUuid } from "@team-task-board/validation";
 import { isBoardSortOrder, type BoardSortOrder } from "./board-sort";
 import { readTeam, type TeamSummary } from "./teams";
 import {
-  WORK_STATUSES, isAssigneeOption, isTicketBase,
+  WORK_STATUSES, isAssigneeOptions, isTicketBase,
   type AssigneeOption, type BoardTicket, type TicketPermissions, type WorkStatus,
 } from "./ticket-base";
 
@@ -62,11 +62,7 @@ function isBoardTeam(team: TeamSummary): team is BoardTeam {
   }
 
   // 担当者候補が配列で、全員の社員IDと氏名が正しい形式か確認する。
-  if (
-    !("assigneeOptions" in team) ||
-    !Array.isArray(team.assigneeOptions) ||
-    !team.assigneeOptions.every(isAssigneeOption)
-  ) {
+  if (!("assigneeOptions" in team) || !isAssigneeOptions(team.assigneeOptions)) {
     return false;
   }
 

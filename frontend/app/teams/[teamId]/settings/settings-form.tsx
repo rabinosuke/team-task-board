@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TeamSettings } from "@team-task-board/board-contracts/settings";
+import { previousActionEnded, useTeamAccess } from "../../team-access";
 import { TeamName } from "@/app/teams/team-name";
 import { TeamRoleBadge } from "@/app/team-role";
 import { useLeaveWarning } from "@/app/use-leave-warning";
@@ -18,6 +19,7 @@ type Recovery = "unknown" | "saved" | "conflict";
 
 export default function SettingsForm({ data: refreshed }: { data: TeamSettings }) {
   const router = useRouter();
+  const { checkpoint } = useTeamAccess();
   const [base, setBase] = useState(refreshed);
   const [draft, setDraft] = useState(refreshed);
   const [busy, setBusy] = useState(false);
@@ -51,6 +53,7 @@ export default function SettingsForm({ data: refreshed }: { data: TeamSettings }
   // 不明な結果はGETで照合する。競合時は他の変更を保ったまま自分の差分だけを提示する。
   async function send(save: boolean) {
     if (flight.current) return;
+    const sameLogin = checkpoint();
     const controller = new AbortController();
     flight.current = controller;
     setBusy(true);
@@ -59,6 +62,11 @@ export default function SettingsForm({ data: refreshed }: { data: TeamSettings }
       const result = await requestSettings(team.teamId, controller.signal, save ? change : undefined);
       if (controller.signal.aborted) return;
       if (result.status === 401 || result.status === 403 || result.status === 404) {
+        // 再確認中も完了後も、現在の本人と権限はTeamAdminViewの取得で判定する。
+        if (!sameLogin()) {
+          setNotice({ error: true, message: previousActionEnded });
+          return;
+        }
         setDenied(true);
         setRecovery(null);
         if (result.status === 401) router.replace("/login");

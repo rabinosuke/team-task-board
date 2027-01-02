@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { differentEdit } from "../app/teams/[teamId]/board/ticket-draft.ts";
+import { currentNotice, trackTicketChange } from "../app/teams/[teamId]/board/ticket-notice.ts";
 import { canDropTicket, filterColumns, groupByAssignee } from "../app/teams/[teamId]/board/board-view.ts";
 
 // 画面での振り分けに使う項目だけを用意する。
@@ -81,4 +83,45 @@ test("該当するカードが0件なら空の3列を保ち、担当者の行を
   const empty = filterColumns(columns, "mine", "another");
   assert.deepEqual(idsByColumn(empty), [[], [], []]);
   assert.deepEqual(groupByAssignee(empty, "another"), []);
+});
+
+test("保存前の再取得と別の変更を区別し、同じ値に戻っても案内を復活させない", () => {
+  const before = { workStatus: "todo", archivedAt: null, assigneeEmployeeId: null };
+  const saved = { ...before, workStatus: "in_progress" };
+  const watch = trackTicketChange(before, "board", false);
+  watch.observe(before);
+  assert.equal(watch.accepts(saved), true);
+  watch.observe(saved);
+  assert.equal(watch.accepts(saved), true);
+  watch.observe({ ...before, workStatus: "done" });
+  watch.observe(saved);
+  assert.equal(watch.accepts(saved), false);
+  const assignment = trackTicketChange(before, "board", true);
+  assignment.observe({ ...before, assigneeEmployeeId: "別の担当" });
+  assert.equal(assignment.accepts({ ...before, assigneeEmployeeId: "本人" }), false);
+});
+
+test("一覧からの消失は、その一覧に残るはずの操作だけ案内を取り消す", () => {
+  const expected = { workStatus: "todo", archivedAt: null, assigneeEmployeeId: null, assignment: false };
+  const restored = { text: "解除", error: false, expected };
+  const archived = { ...restored, expected: { ...expected, archivedAt: "2027-01-02" } };
+  assert.equal(currentNotice(restored, null, "board"), null);
+  assert.equal(currentNotice(archived, null, "board"), archived);
+  assert.equal(currentNotice(restored, null, "archived"), restored);
+  assert.equal(currentNotice(archived, null, "archived"), null);
+  const done = { ...restored, expected: { ...expected, workStatus: "done" } };
+  assert.equal(currentNotice(done, null, "board"), done);
+  assert.equal(currentNotice(done, null, "completed"), null);
+});
+
+test("編集の復元判定は説明の改行形式だけの差を無視し、元の入力と比較元を保持する", () => {
+  const saved = Object.freeze({ title: "旧\r\n題", description: "一\r\n二\r三", dueDate: null });
+  const input = Object.freeze({ ...saved, description: "一\n二\n三", dueDate: "" });
+  assert.equal(differentEdit(null, saved), null);
+  assert.equal(differentEdit(input, saved), null);
+  assert.equal(differentEdit({ ...input, description: "" }, { ...saved, description: null }), null);
+  for (const change of [{ title: "旧\n題" }, { description: "一\n二\n三 " }, { dueDate: "2028-01-01" }]) {
+    const edited = { ...input, ...change };
+    assert.equal(differentEdit(edited, saved), edited);
+  }
 });

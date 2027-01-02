@@ -1,6 +1,7 @@
 import { isUuid } from "@team-task-board/validation";
 import { hasVisibleText } from "@team-task-board/validation/visible-text";
 export { hasVisibleText };
+export { hasLineBreak } from "@team-task-board/validation/visible-text";
 
 export type RegistrationFields = { employeeCode: string; name: string; email: string };
 export type EmployeeRegistration = RegistrationFields & { expectedViewerEmployeeId: string };

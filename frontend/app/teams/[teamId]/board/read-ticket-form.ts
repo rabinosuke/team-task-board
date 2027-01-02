@@ -1,11 +1,13 @@
-import { contentBytes, MAX_CONTENT_BYTES, CONTENT_LIMIT_ERROR, type TicketContent } from "@team-task-board/board-contracts/tickets";
+import { checkTicketContent, type TicketContent } from "@team-task-board/board-contracts/tickets";
 import { checkAttachments, setAttachments } from "@team-task-board/board-contracts/attachments";
 
 // 保存時の検査と、編集中にアーカイブされたときの下書きに同じ入力を使う。
-export function readEditContent(form: HTMLFormElement): TicketContent {
+export function readEditContent(form: HTMLFormElement, initial: TicketContent): TicketContent {
   const data = new FormData(form);
+  const title = String(data.get("title") ?? "");
+  // 既存の複数行タイトルはtextareaの改行変換だけで編集扱いにしない。
   return {
-    title: String(data.get("title") ?? ""),
+    title: title === initial.title.replace(/\r\n?/g, "\n") ? initial.title : title,
     description: String(data.get("description") ?? ""),
     dueDate: String(data.get("dueDate") ?? ""),
   };
@@ -21,14 +23,9 @@ export function readTicketForm(form: HTMLFormElement, mode: "direct" | "request"
   if (!(title instanceof HTMLInputElement)) return;
   if (!(attachments instanceof HTMLInputElement)) return;
 
-  // 空欄と、スペースだけのタイトルをチェックする。
-  title.setCustomValidity(
-    title.value.trim() === "" ? "タイトルを入力してください" : "",
-  );
-
-  description.setCustomValidity(
-    contentBytes(title.value, description.value) > MAX_CONTENT_BYTES ? CONTENT_LIMIT_ERROR : "",
-  );
+  const content = checkTicketContent({ title: title.value, description: description.value, dueDate: null });
+  title.setCustomValidity(!content.ok && content.field === "title" ? content.message : "");
+  description.setCustomValidity(!content.ok && content.field === "description" ? content.message : "");
 
   // 選択されたファイルを配列に変換する。
   const files = Array.from(attachments.files ?? []);
@@ -38,7 +35,7 @@ export function readTicketForm(form: HTMLFormElement, mode: "direct" | "request"
   attachments.setCustomValidity(checked.ok ? "" : checked.message);
 
   // エラーがあれば該当欄に表示して処理を終了する。
-  if (!form.reportValidity()) return;
+  if (!form.reportValidity() || !content.ok) return;
 
   // 入力チェックを通過した項目を、送信用にまとめる。
   const formData = new FormData(form);
@@ -46,7 +43,7 @@ export function readTicketForm(form: HTMLFormElement, mode: "direct" | "request"
   formData.set("expectedMode", mode);
 
   // タイトルの前後の空白を取り除く。
-  formData.set("title", title.value.trim());
+  formData.set("title", content.value.title);
 
   setAttachments(formData, files);
   return formData;

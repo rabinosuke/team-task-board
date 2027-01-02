@@ -1,5 +1,6 @@
 "use client";
 
+import { useListFocus } from "../use-list-focus";
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useTeamAccess } from "../../team-access";
 import { type RequestsResponse } from "@team-task-board/board-contracts/requests";
@@ -12,6 +13,7 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
   const [loading, start] = useTransition();
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState(canReview ? "承認待ち" : "自分の申請");
+  const returnFocus = useListFocus(requests);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const tabs = [
@@ -21,17 +23,20 @@ export default function RequestList({ team, canReview, requests }: RequestsRespo
       { label: "申請履歴", rows: requests.filter(r => r.status !== "pending"), empty: "申請履歴はありません。" },
     ] : []),
   ];
+  // 承認権限だけが変わっても自分の申請の下書きは残す。他人の申請は表示しない。
+  if (!canReview && selected && !requests.some(row => row.id === selected && row.mine)) setSelected(null);
+  if (!canReview && tab !== "自分の申請") setTab("自分の申請");
   const current = tabs.find(t => t.label === tab) ?? tabs[0];
 
   useLayoutEffect(() => () => {
     setSelected(null);
-    setTab(canReview ? "承認待ち" : "自分の申請");
     opener.current = null;
-  }, [canReview]);
+  }, []);
 
   function close() {
     setSelected(null);
-    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
+    const button = opener.current;
+    returnFocus(() => button?.isConnected && !button.disabled ? button : heading.current);
     opener.current = null;
   }
 

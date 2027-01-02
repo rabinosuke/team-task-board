@@ -1,7 +1,7 @@
 import { isTicketAttachmentList, type TicketAttachment } from "./attachments";
 import { EDIT_FIELDS, type EditField } from "./ticket-content";
 import {
-  isIsoDateTime, isWorkStatus, isUuidOrNull, isStringOrNull, isTicketBase, isAssigneeOption,
+  isIsoDateTime, isWorkStatus, isUuidOrNull, isStringOrNull, isTicketBase, isAssigneeOptions,
   type AssigneeOption, type TicketBase, type WorkStatus,
 } from "./ticket-base";
 
@@ -59,16 +59,11 @@ function isAssignment(value: unknown, current: string | null): value is TicketAs
     !("canAssign" in value) || typeof value.canAssign !== "boolean" ||
     !("canReassign" in value) || typeof value.canReassign !== "boolean" ||
     !("canUnassign" in value) || typeof value.canUnassign !== "boolean" ||
-    !("options" in value) || !Array.isArray(value.options)) return false;
+    !("options" in value) || !isAssigneeOptions(value.options, current)) return false;
   if (current === null ? value.canReassign || value.canUnassign : value.canClaim || value.canAssign) {
     return false;
   }
   if (!value.canAssign && !value.canReassign && value.options.length) return false;
-  const ids = new Set<string>();
-  for (const option of value.options) {
-    if (!isAssigneeOption(option) || option.employeeId === current || ids.has(option.employeeId)) return false;
-    ids.add(option.employeeId);
-  }
   return true;
 }
 

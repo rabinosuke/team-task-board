@@ -3,16 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import TeamListScreen from "../team-list-screen";
-import type { MouseEvent } from "react";
+import { preventRepeatedClick } from "@/app/prevent-repeated-action";
 import { useTeamCreation } from "./use-team-creation";
 import TeamForm from "./team-form";
-
-// ボタンの描画が変わった後の連続クリックも止める。キーボード操作や入力欄の文字選択は対象外。
-function preventRepeatedClick(event: MouseEvent<HTMLElement>) {
-  if (event.detail <= 1 || !(event.target instanceof Element) || !event.target.closest("button, a")) return;
-  event.preventDefault();
-  event.stopPropagation();
-}
 
 export default function CreateTeamPage() {
   // 結果確認ではフォームとその通知購読を終了してから、通常と同じ一覧を開く。

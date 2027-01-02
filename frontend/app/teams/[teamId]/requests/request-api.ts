@@ -18,6 +18,11 @@ export async function requestDetail(teamId: string, id: string, input: AbortSign
     : input instanceof FormData
       ? await fetch(url + "/resubmit", { method: "POST", body: submissionBody(input), signal: AbortSignal.timeout(60000) })
       : await fetch(url, { method: "PATCH", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  // 再提出後に中継サーバーが5xxを返しても、DBでは確定している場合がある。
+  // 通信断と同じ経路で送信時の版と添付IDを保持し、復元時の二重追加を防ぐ。
+  if (input instanceof FormData && response.status >= 500) {
+    throw new Error("再提出の保存結果を確認できません。");
+  }
   const body = await response.json().catch(() => null);
   if (response.status === 200 || response.status === 409) {
     return { status: response.status, detail: readRequestDetail(body, id) } as const;

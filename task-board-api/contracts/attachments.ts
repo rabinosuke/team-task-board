@@ -40,14 +40,14 @@ export function isTicketAttachmentList(value: unknown): value is TicketAttachmen
   const ids = new Set<string>();
   for (const item of value) {
     if (
-      !item || !isUuid(item.id) || ids.has(item.id) ||
+      !item || !isUuid(item.id) || ids.has(item.id.toLowerCase()) ||
       !isFileName(item.fileName) ||
       !Number.isInteger(item.sizeBytes) || item.sizeBytes < 0 || item.sizeBytes > MAX_ATTACHMENT_BYTES ||
       !(item.uploaderName === null || typeof item.uploaderName === "string") ||
       typeof item.uploadedAt !== "string" || !Number.isFinite(Date.parse(item.uploadedAt)) ||
       typeof item.canDelete !== "boolean" || "uploadedByEmployeeId" in item || "storageKey" in item
     ) return false;
-    ids.add(item.id);
+    ids.add(item.id.toLowerCase());
   }
   return true;
 }

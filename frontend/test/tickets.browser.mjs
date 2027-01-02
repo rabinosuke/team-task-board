@@ -1,3 +1,4 @@
+import { registerRecoveryTests } from "./ticket-recovery.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
@@ -5481,7 +5482,10 @@ for (const action of ["起票", "詳細", "ドラッグ", "申請承認"]) {
       assert.equal(page.url(), row.location);
       assert.equal((await tab.request.get(row.list)).status(), 200);
       assert.equal(writes, 1);
-      if (action === "起票") assert.equal(await dialog.count(), 0);
+      if (action === "起票") {
+        assert.equal(await dialog.count(), 1);
+        assert.equal(await dialog.locator("[name=title]").inputValue(), "失効前の起票");
+      }
     } finally {
       resume.resolve();
       release.resolve();
@@ -6039,8 +6043,12 @@ async function holdSortResponse(page, path, method) {
     held = true;
     const response = await route.fetch();
     captured.resolve(response.status());
-    const status = await resume.promise;
-    await route.fulfill({ response, status: status ?? response.status() }).catch(() => {});
+    const override = await resume.promise;
+    if (override === "abort") return route.abort("failed").catch(() => {});
+    // 中継サーバー由来のエラーでは、成功したAPIの本文やヘッダーを混ぜない。
+    const reply = typeof override === "object" && override !== null
+      ? override : { response, status: override ?? response.status() };
+    await route.fulfill(reply).catch(() => {});
   });
   return { captured: captured.promise, release: resume.resolve };
 }
@@ -6476,3 +6484,354 @@ for (const [view, mode] of [
     }
   });
 }
+
+// 全体レビューで見つかった、保存と復帰が重なる経路を通常の回帰試験でも通す。
+async function refocusAndRead(page, url) {
+  const response = page.waitForResponse(r => r.url() === url && r.request().method() === "GET");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const result = await response;
+  assert.equal(result.status(), 200);
+  await result.finished();
+  await panel(page).waitFor();
+  return result.json();
+}
+
+scenario("全体確認・アーカイブ連打では解除せず、別操作でだけ解除する", async ctx => {
+  const { page, dialog } = ctx;
+  const row = await recoveryItem(ctx, "board");
+  await row.card.click();
+  const actions = [];
+  page.on("request", r => {
+    if (r.url() === row.detail + "/archive" && r.method() === "PATCH") actions.push(r.postDataJSON().action);
+  });
+  await button(dialog, "アーカイブする").dblclick({ delay: 130 });
+  await page.waitForFunction(() => !document.querySelector("dialog[open] button")?.disabled);
+  assert.deepEqual(actions, ["archive"]);
+  assert.deepEqual((await ctx.detail(row.id)).events.map(e => e.eventType), ["created", "archived"]);
+  await button(dialog, "アーカイブを解除する").click();
+  await button(dialog, "アーカイブする").waitFor();
+  assert.deepEqual(actions, ["archive", "restore"]);
+  assert.equal((await ctx.detail(row.id)).archivedAt, null);
+});
+
+scenario("全体確認・起票の即時503で連打から再送せず、明示再送は同一操作にする", async ctx => {
+  const { page, dialog, root } = ctx;
+  const title = "明示再送" + crypto.randomUUID(), keys = [];
+  await button(page, "＋ 新規起票").click();
+  await dialog.locator("[name=title]").fill(title);
+  await page.route(root + "/tickets", async route => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length === 1) return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  await button(dialog, "起票").dblclick({ delay: 145 });
+  await page.waitForFunction(() => !document.querySelector("dialog[open] fieldset")?.disabled);
+  assert.equal(keys.length, 1);
+  await dialog.getByText(/再送する前に/).waitFor();
+  await button(dialog, "起票").click();
+  await button(page, title).waitFor();
+  assert.ok(keys[0]);
+  assert.deepEqual(keys, [keys[0], keys[0]]);
+  assert.equal((await ctx.get("/board")).columns[0].tickets.filter(t => t.title === title).length, 1);
+});
+
+scenario("全体確認・編集送信中にアーカイブと復帰が先着しても解除後に入力を戻せる", async ctx => {
+  const { page, dialog, api } = ctx;
+  const row = await recoveryItem(ctx, "board");
+  await row.card.click();
+  await button(dialog, "編集").click();
+  const fields = { title: "保存中の文章", description: "保存中の説明", dueDate: "2028-02-29" };
+  const field = name => dialog.locator('[name="' + name + '"]');
+  for (const [key, value] of Object.entries(fields)) await field(key).fill(value);
+  const stopped = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route(row.detail, async route => {
+    if (route.request().method() === "PATCH") {
+      stopped.resolve();
+      await resume.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await button(dialog, "保存する").click();
+    await stopped.promise;
+    const archived = await api.patch(row.detail + "/archive", { data: { action: "archive", expectedArchivedAt: null } });
+    assert.equal(archived.status(), 200);
+    assert.ok((await refocusAndRead(page, row.detail)).ticket.archivedAt);
+    await button(dialog, "アーカイブを解除する").waitFor();
+    const finish = page.waitForResponse(r => r.url() === row.detail && r.request().method() === "PATCH");
+    resume.resolve();
+    assert.equal((await finish).status(), 403);
+    await page.waitForFunction(() => document.querySelector("dialog[open] button")?.disabled === false);
+    assert.equal(await button(dialog, "入力を復元して編集").count(), 0);
+    await button(dialog, "アーカイブを解除する").click();
+    await button(dialog, "編集").waitFor();
+    assert.equal(await dialog.getByText("保存されなかった入力内容").count(), 1);
+    await dialog.getByText("保存されなかった入力内容").click();
+    await button(dialog, "入力を復元して編集").click();
+    for (const [key, value] of Object.entries(fields)) assert.equal(await field(key).inputValue(), value);
+    assert.equal((await ctx.detail(row.id)).title, row.title);
+  } finally { resume.resolve(); }
+});
+
+scenario("全体確認・送信前の再差し戻しで最新版と下書きと添付を分ける", async ctx => {
+  const { root, api, board } = ctx;
+  const user = await ctx.member();
+  const employeeId = (await (await user.request.get(root + "/board")).json()).team.viewerEmployeeId;
+  await updateSettings(ctx, { creationMode: "approval_required" }, [{ employeeId, code: "create_direct", granted: false }]);
+  const viewer = (await (await user.request.get(root + "/board")).json()).team;
+  assert.equal(viewer.viewerEmployeeId, employeeId);
+  assert.equal(viewer.ticketPermissions.mode, "request");
+  const title = "再提出前の復帰" + crypto.randomUUID();
+  const first = await user.request.post(root + "/tickets", {
+    headers: { "Idempotency-Key": crypto.randomUUID() }, multipart: { title, expectedMode: "request" },
+  });
+  assert.equal(first.status(), 201);
+  const path = "/requests/" + (await first.json()).ticket.id;
+  const current = async () => (await ctx.get(path)).request;
+  const sendBack = async () => {
+    const result = await api.patch(root + path, { data: {
+      action: "return", version: (await current()).version, reason: "再確認",
+    } });
+    assert.equal(result.status(), 200);
+  };
+  await sendBack();
+  await user.goto(board.replace(/board$/, "requests"));
+  // 承認権限も持つ申請者の初期表示は「承認待ち」。自分の差し戻しを明示的に開く。
+  await user.getByRole("button", { name: /^自分の申請/ }).click();
+  await button(user.getByRole("region", { name: "自分の申請" }), title).click();
+  const dialog = panel(user);
+  const text = dialog.locator("[name=description]"), files = dialog.locator("[name=attachments]");
+  await text.fill("保存前の入力");
+  await files.setInputFiles(sample);
+  const other = await user.request.post(root + path + "/resubmit", { multipart: {
+    title, description: "他の画面の値", dueDate: "", version: (await current()).version,
+  } });
+  assert.equal(other.status(), 200);
+  await sendBack();
+  const latest = (await refocusAndRead(user, root + path)).request;
+  assert.equal(await text.inputValue(), "他の画面の値");
+  assert.equal(await button(dialog, "入力と添付を復元").count(), 1);
+  await button(dialog, "入力と添付を復元").click();
+  assert.equal(await text.inputValue(), "保存前の入力");
+  assert.equal(await files.evaluate(input => input.files[0].name), sample.name);
+  assert.equal((await current()).version, latest.version);
+  const result = user.waitForResponse(r => r.url() === root + path + "/resubmit");
+  await button(dialog, "再提出する").click();
+  assert.equal((await result).status(), 200);
+  assert.equal((await current()).description, "保存前の入力");
+});
+
+for (const order of ["再確認後", "再確認中"]) {
+  scenario("全体確認・チーム設定で同じ社員の" + order + "に古い401が届く", async ctx => {
+    const { page, root } = ctx;
+    const prior = await updateSettings(ctx, { editScope: "leaders" });
+    await page.getByRole("link", { name: "チーム設定" }).click();
+    const edit = page.getByRole("combobox", { name: "チケットの編集", exact: true });
+    const save = button(page, "変更を保存");
+    await edit.selectOption("all_members");
+    const url = page.url(), path = root + "/settings";
+    const denied = await holdSortResponse(page, path, "PATCH");
+    const read = await holdSortResponse(page, path, "GET");
+    try {
+      await page.context().clearCookies();
+      await save.click();
+      assert.equal(await denied.captured, 401);
+      await signIn(await page.context().newPage(), "leader");
+      assert.equal(await read.captured, 200);
+      if (order === "再確認後") {
+        read.release();
+        await edit.waitFor();
+        assert.equal(await edit.inputValue(), "all_members");
+      }
+      const received = page.waitForResponse(r => r.url() === path && r.status() === 401);
+      denied.release();
+      await received;
+      read.release();
+      const ended = page.getByText("ログイン状態の再確認に伴い、前の操作を終了しました。", { exact: true });
+      await ended.or(page.getByRole("heading", { name: "社員ログイン" })).first().waitFor();
+      assert.equal(page.url(), url);
+      assert.equal(await edit.inputValue(), "all_members");
+      assert.ok(await save.isEnabled());
+      const current = await ctx.get("/settings");
+      assert.equal(current.team.viewerEmployeeId, prior.team.viewerEmployeeId);
+      assert.equal(current.rules.editScope, "leaders");
+    } finally { denied.release(); read.release(); }
+  });
+}
+
+scenario("全体確認・既存タイトルの改行を説明だけの編集で変えない", async ctx => {
+  const { dialog, page, board } = ctx;
+  const ticket = (await ctx.get("/tickets/completed")).tickets.find(t => t.title === "既存\nタイトル");
+  assert.ok(ticket);
+  await page.goto(board.replace(/board$/, "completed"));
+  await page.locator('[data-ticket-id="' + ticket.id + '"]').click();
+  await button(dialog, "編集").click();
+  await dialog.locator("[name=description]").fill("説明だけを変更");
+  const result = page.waitForResponse(r => r.url() === ctx.root + "/tickets/" + ticket.id && r.request().method() === "PATCH");
+  await button(dialog, "保存する").click();
+  assert.equal((await result).status(), 200);
+  const saved = await ctx.detail(ticket.id);
+  assert.equal(saved.title, ticket.title);
+  assert.deepEqual(saved.events.at(-1).fields, ["description"]);
+});
+
+scenario("全体確認・起票の単一行に改行を入れても以前の値を送信しない", async ({ page, dialog, root }) => {
+  await button(page, "＋ 新規起票").click();
+  const title = dialog.locator("[name=title]");
+  let writes = 0;
+  page.on("request", r => { if (r.url() === root + "/tickets" && r.method() === "POST") writes++; });
+  for (const event of ["paste", "drop", "beforeinput"]) {
+    await title.fill("以前の入力");
+    await title.evaluate((el, type) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "前\n後");
+      const init = { bubbles: true, cancelable: true };
+      el.dispatchEvent(type === "paste" ? new ClipboardEvent(type, { ...init, clipboardData: dt })
+        : type === "drop" ? new DragEvent(type, { ...init, dataTransfer: dt })
+        : new InputEvent(type, { ...init, data: "前\n後" }));
+    }, event);
+    assert.equal(await title.inputValue(), "");
+    await button(dialog, "起票").click();
+    assert.equal(await title.evaluate(el => el.validity.valid), false);
+  }
+  assert.equal(writes, 0);
+  const valid = "修正したタイトル" + crypto.randomUUID();
+  await title.fill(valid);
+  await button(dialog, "起票").click();
+  await button(page, valid).waitFor();
+  assert.equal(writes, 1);
+});
+
+for (const operation of ["起票", "添付", "起票後の一覧失敗"]) {
+  scenario("全体確認・応答喪失で全体を閉じた後はGETだけで確認 " + operation, async ctx => {
+    const { page, root, dialog } = ctx;
+    const attach = operation === "添付", fail = operation === "起票後の一覧失敗";
+    const title = operation + crypto.randomUUID();
+    let path = root + "/tickets";
+    if (attach) {
+      const id = await ctx.create(title);
+      await ctx.open(title);
+      path += "/" + id + "/attachments";
+      await dialog.locator('input[type="file"]').setInputFiles(sample);
+    } else {
+      await button(page, "自分の担当").click();
+      await button(page, "＋ 新規起票").click();
+      await dialog.locator("[name=title]").fill(title);
+    }
+    let reads = 0, writes = 0;
+    await page.route(root + "/board", route => {
+      reads++;
+      return fail && reads === 1 ? route.fulfill({ status: 503 }) : route.continue();
+    });
+    page.on("request", r => { if (r.url() === path && r.method() === "POST") writes++; });
+    await dropFirstResponse(page, path, attach ? 200 : 201);
+    await button(dialog, attach ? "追加する" : "起票").click();
+    await dialog.getByText(/結果が不明/).waitFor();
+    const ticket = (await ctx.get("/board")).columns[0].tickets.find(t => t.title === title);
+    assert.ok(ticket);
+    assert.equal(ticket.hasAttachments, attach);
+    const read = page.waitForResponse(r => r.url() === root + "/board" && r.request().method() === "GET", { timeout: 4000 });
+    if (fail) await page.keyboard.press("Escape");
+    else await button(dialog, attach ? "閉じる" : "キャンセル").click();
+    assert.equal((await read).status(), fail ? 503 : 200);
+    if (fail) {
+      await page.getByRole("heading", { name: "情報を取得できませんでした" }).waitFor();
+      await button(page, "再試行").click();
+    }
+    const card = page.getByRole("article").filter({ has: button(page, title) });
+    await card.waitFor();
+    if (attach) await card.getByRole("img", { name: "添付資料あり" }).waitFor();
+    else await page.getByText(/起票結果が不明/).waitFor();
+    assert.deepEqual([reads, writes], [fail ? 2 : 1, 1]);
+  });
+}
+
+scenario("全体確認・別画面で解除されたら詳細の古いアーカイブ案内を消す", async ctx => {
+  const { page, api, dialog } = ctx;
+  const row = await recoveryItem(ctx, "board");
+  await row.card.click();
+  await button(dialog, "アーカイブする").click();
+  const notice = dialog.getByText("アーカイブしました。アーカイブ一覧で確認できます。");
+  await notice.waitFor();
+  const old = await ctx.detail(row.id);
+  const restored = await api.patch(row.detail + "/archive", { data: { action: "restore", expectedArchivedAt: old.archivedAt } });
+  assert.equal(restored.status(), 200);
+  assert.equal((await refocusAndRead(page, row.detail)).ticket.archivedAt, null);
+  await button(dialog, "アーカイブする").waitFor();
+  assert.equal(await notice.count(), 0);
+});
+
+scenario("全体確認・社員ログインの応答待ちに入力や再送を許さない", async ({ page, get }) => {
+  const original = (await get("/board")).team.viewerEmployeeId;
+  await page.context().clearCookies();
+  await page.goto(base + "/login", { waitUntil: "networkidle" });
+  const input = name => page.locator('[name="' + name + '"]');
+  const url = base + "/api/auth/login";
+  const hold = await holdSortResponse(page, url, "POST");
+  let requests = 0;
+  page.on("request", r => { if (r.url() === url && r.method() === "POST") requests++; });
+  try {
+    await input("companyId").fill(company);
+    await input("employeeId").fill("leader");
+    await input("password").fill(password);
+    await button(page, "ログイン").click();
+    assert.equal(await hold.captured, 200);
+    for (const field of ["companyId", "employeeId", "password"]) assert.ok(await input(field).isDisabled(), field);
+    await page.keyboard.press("Enter");
+    hold.release();
+    await page.getByRole("link", { name: /画面回帰テスト/ }).waitFor();
+    assert.equal(requests, 1);
+    assert.equal((await get("/board")).team.viewerEmployeeId, original);
+  } finally { hold.release(); }
+});
+
+scenario("全体確認・社員IDの改行をブラウザの変換前に拒否する", async ({ page }) => {
+  await page.goto(base + "/login", { waitUntil: "networkidle" });
+  const employee = page.locator('[name="employeeId"]');
+  await employee.fill("以前の社員");
+  await page.keyboard.insertText("lea\nder");
+  assert.equal(await employee.inputValue(), "");
+  assert.match(await page.locator("form:visible").getByRole("alert").innerText(), /改行/);
+  await employee.fill("leader");
+  assert.equal(await employee.inputValue(), "leader");
+  await page.locator('[name="companyId"]').fill(company);
+  await page.locator('[name="password"]').fill(password);
+  const path = base + "/api/auth/login";
+  await page.route(path, route => route.fulfill({ status: 401 }), { times: 1 });
+  await button(page, "ログイン").click();
+  await page.locator("form:visible").getByRole("alert").filter({ hasText: "確認してください" }).waitFor();
+  assert.ok(await employee.isEditable());
+  await button(page, "ログイン").click();
+  await page.getByRole("link", { name: /画面回帰テスト/ }).waitFor();
+});
+
+scenario("全体確認・添付の削除権限を再付与しても以前の確認を復活させない", async ctx => {
+  const user = await ctx.member(), dialog = panel(user);
+  const employeeId = (await (await user.request.get(ctx.root + "/board")).json()).team.viewerEmployeeId;
+  const grant = granted => updateSettings(ctx, { editScope: "leaders" }, [{ employeeId, code: "delete_attachment", granted }]);
+  await grant(true);
+  const title = "権限の付け直し" + crypto.randomUUID();
+  const id = await ctx.create(title, { attachments: sample });
+  const path = ctx.root + "/tickets/" + id;
+  await user.goto(ctx.board);
+  await button(user, title).click();
+  const start = button(dialog, "old.txtを削除"), confirm = button(dialog, "削除する");
+  await start.click();
+  await confirm.waitFor();
+  await grant(false);
+  assert.equal((await refocusAndRead(user, path)).ticket.attachments[0].canDelete, false);
+  assert.equal(await confirm.count(), 0);
+  await grant(true);
+  assert.equal((await refocusAndRead(user, path)).ticket.attachments[0].canDelete, true);
+  await start.waitFor();
+  assert.equal(await confirm.count(), 0);
+  assert.equal(await dialog.getByText("この資料は削除できなくなりました。").count(), 0);
+  await start.click();
+  await confirm.waitFor();
+  assert.equal((await ctx.detail(id)).attachments.length, 1);
+});
+
+registerRecoveryTests({
+  scenario, button, panel, sample, updateSettings, refocusAndRead, recoveryItem,
+  holdResponse: holdSortResponse, dragBoardCard, signIn,
+});

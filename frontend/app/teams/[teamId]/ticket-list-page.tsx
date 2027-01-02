@@ -27,7 +27,7 @@ export default function TicketListPage({ teamId, source }: Props) {
               <TeamRoleBadge role={team.role} />
             </div>
             {"canReview" in result ? (
-              <RequestList key={team.viewerEmployeeId + "/" + result.canReview} {...result} />
+              <RequestList key={team.viewerEmployeeId} {...result} />
             ) : (
               <TicketList key={team.viewerEmployeeId} {...result} />
             )}

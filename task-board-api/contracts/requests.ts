@@ -2,7 +2,7 @@ import { isUuid } from "@team-task-board/validation";
 import { isTicketAttachmentList, type TicketAttachment } from "./attachments";
 import { readTeam, type TeamSummary } from "./teams";
 import { isContent, isStoredDueDate, type TicketContent } from "./ticket-content";
-import { isAssigneeOption, type AssigneeOption } from "./tickets";
+import { isAssigneeOptions, type AssigneeOption } from "./ticket-base";
 
 export const REQUEST_STATUSES = ["pending", "returned", "approved", "withdrawn", "rejected"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
@@ -95,7 +95,7 @@ export function readRequests(body: unknown): RequestsResponse {
   if (!record(body) || !record(body.team) || !isUuid(body.team.viewerEmployeeId) ||
       typeof body.canReview !== "boolean" || !Array.isArray(body.requests) ||
       !body.requests.every(isSummary) || body.requests.some(r => !body.canReview && !r.mine) ||
-      new Set(body.requests.map(r => r.id)).size !== body.requests.length) {
+      new Set(body.requests.map(r => r.id.toLowerCase())).size !== body.requests.length) {
     throw new Error("申請一覧の応答形式が正しくありません。");
   }
   return { team: { ...team, viewerEmployeeId: body.team.viewerEmployeeId }, canReview: body.canReview, requests: body.requests };
@@ -119,8 +119,7 @@ export function readRequestDetail(body: unknown, id: string): RequestDetail {
   if (!record(row) || !isSummary(row) || row.id !== id || !isVersion(row.version) ||
       typeof row.canReview !== "boolean" || (!row.mine && !row.canReview) ||
       !isStoredDueDate(row.dueDate) || !(row.description === null || typeof row.description === "string") ||
-      !Array.isArray(row.assigneeOptions) || !row.assigneeOptions.every(isAssigneeOption) ||
-      new Set(row.assigneeOptions.map(option => option.employeeId)).size !== row.assigneeOptions.length ||
+      !isAssigneeOptions(row.assigneeOptions) ||
       (row.assigneeOptions.length && (row.mine || row.status !== "pending")) ||
       !isTicketAttachmentList(row.attachments) || row.attachments.some(a => a.canDelete) ||
       !Array.isArray(row.events) || !row.events.every(isEvent)) {

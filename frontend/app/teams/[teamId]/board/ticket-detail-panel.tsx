@@ -1,3 +1,4 @@
+import { preventRepeatedClick, preventRepeatedEnter } from "@/app/prevent-repeated-action";
 import { useTicketDetail, type TicketDetailPanelProps } from "./use-ticket-detail";
 import TicketAssignmentControls from "./ticket-assignment";
 import TicketEditForm from "./ticket-edit-form";
@@ -12,7 +13,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
   const {
     panelRef, editForm, detail, editing, saving, notice, attachmentNotice, save,
     cancelEdit, startEdit, clearPanel, clearAttachmentNotice, retryDetail,
-    draft, restoring, checkAttachmentsAfterCancel,
+    draft, restoring, uncertainEdit, addition, setAddition, checkAttachmentsAfterCancel,
   } = useTicketDetail(props);
 
   // 利用者が閉じたときだけ編集内容を破棄する。再確認のための close では破棄しない。
@@ -26,6 +27,8 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
   return (
     <dialog
       ref={panelRef}
+      onClickCapture={preventRepeatedClick}
+      onKeyDownCapture={preventRepeatedEnter}
       aria-label="チケット詳細"
       onCancel={(event) => {
         event.preventDefault();
@@ -52,6 +55,9 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
       <div className="mt-6 space-y-2">
         {detail.status !== "success" && notice && !notice.error && (
           <p role="status" className="text-emerald-700 dark:text-emerald-200">保存しました。</p>
+        )}
+        {detail.status !== "success" && detail.status !== "not-found" && notice?.error && (
+          <p role="alert" className="text-sm">{notice.text}</p>
         )}
         {detail.status === "loading" && (
           <p role="status">詳細を読み込み中…</p>
@@ -158,7 +164,7 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
               )}
               {draft && (
                 <details className="rounded-md border border-slate-300 p-3 text-sm">
-                  <summary className="cursor-pointer font-medium">保存されなかった入力内容</summary>
+                  <summary className="cursor-pointer font-medium">{uncertainEdit ? "保存時の入力内容" : "保存されなかった入力内容"}</summary>
                   <p className="mt-2">{draft.title}</p>
                   <p className="my-2 whitespace-pre-wrap">{draft.description ?? "説明なし"}</p>
                   <p>{draft.dueDate ?? "期限なし"}</p>
@@ -186,6 +192,8 @@ export default function TicketDetailPanel(props: TicketDetailPanelProps) {
               ticketId={detail.ticket.id}
               attachments={detail.ticket.attachments}
               canAdd={detail.ticket.canEdit}
+              addition={addition}
+              setAddition={setAddition}
               saving={saving}
               notice={attachmentNotice}
               clearNotice={clearAttachmentNotice}

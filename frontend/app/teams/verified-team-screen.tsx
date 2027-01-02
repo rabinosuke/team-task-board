@@ -21,13 +21,15 @@ type Reason = "verify" | "update" | "saved" | "retry";
 function screenKey(data: ListData) {
   if ("viewerEmployeeId" in data) return data.viewerEmployeeId;
   const { teamId, viewerEmployeeId, role } = data.team;
-  return [teamId, viewerEmployeeId, role, "canReview" in data ? data.canReview : undefined].join("/");
+  // 承認可否だけが変わった場合も本人の申請はそのまま再確認する。
+  return [teamId, viewerEmployeeId, role].join("/");
 }
 
 // 自動再取得が失敗したら操作を止める。文書を開き直すと入力や結果確認の案内を失う。
 export default function VerifiedTeamScreen<T extends ListData>({ load, children, reviewing }: Props<T>) {
   const [data, setData] = useState<T | null>(null);
   const [phase, setPhase] = useState<Phase>("checking");
+  const [refreshingDetail, setRefreshingDetail] = useState(false);
   const [saved, setSaved] = useState(false);
   // 他の保存が同時に確定した場合も、その確認済みの案内を消さない。
   const [changeSaved, setChangeSaved] = useState(false);
@@ -52,6 +54,7 @@ export default function VerifiedTeamScreen<T extends ListData>({ load, children,
     if (failed.current && reason !== "retry") return;
     if (reason === "retry" && request.current) return;
 
+    if (checks.hasOpenDetail()) setRefreshingDetail(true);
     request.current?.abort();
     const controller = new AbortController();
     const { signal } = controller;
@@ -99,6 +102,7 @@ export default function VerifiedTeamScreen<T extends ListData>({ load, children,
         for (const change of pending.current) change.applied(!!change.matchesSaved);
       }
       pending.current = [];
+      setRefreshingDetail(false);
       setChangeSaved(false);
       verifying.current = false;
       loginPending.current = false;
@@ -133,6 +137,7 @@ export default function VerifiedTeamScreen<T extends ListData>({ load, children,
       request.current = null;
       displayed.current = null;
       pending.current = [];
+      setRefreshingDetail(false);
       setChangeSaved(false);
       failed.current = false;
       verifying.current = false;
@@ -144,6 +149,7 @@ export default function VerifiedTeamScreen<T extends ListData>({ load, children,
   });
 
   const access = useMemo<TeamAccess>(() => ({
+    refreshingDetail,
     observeList(receive) {
       observers.current.add(receive);
       return () => { observers.current.delete(receive); };
@@ -158,7 +164,7 @@ export default function VerifiedTeamScreen<T extends ListData>({ load, children,
     },
     checkpoint: checks.checkpoint,
     register: checks.register,
-  }), [read, checks]);
+  }), [read, checks, refreshingDetail]);
 
   const hidden = phase !== "ready";
   return (

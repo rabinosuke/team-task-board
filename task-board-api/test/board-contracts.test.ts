@@ -12,6 +12,8 @@ import {
   readTicketDetail,
   type TicketDetail,
 } from "@team-task-board/board-contracts/tickets";
+import { readRequests, readRequestDetail } from "@team-task-board/board-contracts/requests";
+import { isTicketAttachmentList } from "@team-task-board/board-contracts/attachments";
 import { buildBoardColumns } from "../tickets/build-board-columns";
 
 const viewerEmployeeId = randomUUID();
@@ -478,5 +480,39 @@ test("並び順を省略したボードや未知の並び順は表示しない",
   }
   for (const sortOrder of ["newest_first", "oldest_first", "due_soonest"]) {
     expect(readBoard({ ...board, sortOrder }).sortOrder).toBe(sortOrder);
+  }
+});
+
+test("一覧、担当候補、添付で同じ内部IDの表記違いを拒否し、同名の別IDを許可する", () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const time = "2027-01-01T02:00:00.000Z";
+  const team = { ...boardTeam, role: "leader", ticketPermissions: { mode: "direct", canAssign: true } };
+  const item = { id, ticketNo: 1, title: "同名", assigneeEmployeeId: null, assigneeName: null, dueDate: null, workStatus: "done", archivedAt: null };
+  const request = { id, title: "同名", ticketNo: 1, status: "pending", applicantName: "社員", applicantActive: true, mine: false, createdAt: time };
+  const file = { id, fileName: "sample.txt", sizeBytes: 3, uploaderName: "社員", uploadedAt: time, canDelete: false };
+  const detail = (options: unknown[], current: string | null = null) => readTicketDetail({ ticket: {
+    ...item, description: null, canEdit: true, canArchive: true, canChangeStatus: true,
+    assigneeEmployeeId: current, assigneeName: current ? "社員" : null, events: [], attachments: [],
+    assignment: { options, canAssign: !current, canClaim: !current, canReassign: !!current, canUnassign: !!current },
+  } });
+  for (const other of [randomUUID(), id.toUpperCase(), id]) {
+    const duplicate = id === other.toLowerCase();
+    const pair = <T extends { id: string }>(row: T) => [row, { ...row, id: other }];
+    const options = [id, other].map(employeeId => ({ employeeId, fullName: "社員" }));
+    const reads = [
+      () => readCompletedTickets({ team, tickets: pair({ ...item, completedAt: time }) }),
+      () => readArchivedTickets({ team, tickets: pair({ ...item, archivedAt: time }) }),
+      () => readBoard({ sortOrder: "newest_first", team: { ...team, assigneeOptions: options }, columns: buildBoardColumns([]) }),
+      () => detail(options),
+      () => detail([options[0]], other),
+      () => readRequests({ team, canReview: true, requests: pair(request) }),
+      () => readRequestDetail({ request: { ...request, canReview: true, version: "1234567890123456",
+        description: null, dueDate: null, attachments: [], events: [], assigneeOptions: options } }, id),
+    ];
+    for (const read of reads) {
+      if (duplicate) expect.soft(read).toThrow();
+      else expect(read).not.toThrow();
+    }
+    expect.soft(isTicketAttachmentList(pair(file))).toBe(!duplicate);
   }
 });

@@ -46,8 +46,8 @@ export async function validateTicket(
       return null;
     }
 
-    // 前後の空白を取り除いて返す。
-    return value.trim();
+    // タイトルの先頭・末尾の改行も共通検査へ渡す。
+    return name === "title" ? value : value.trim();
   }
 
   // 1. フォームから各項目の入力値を取得する。

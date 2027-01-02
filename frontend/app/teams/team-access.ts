@@ -16,6 +16,8 @@ export type ListChange = {
 
 export type CheckDetail = (signal: AbortSignal) => Promise<"expired" | void>;
 export type TeamAccess = {
+  // 詳細から開始した一覧取得は、実際に採用した一覧の反映まで続く。
+  refreshingDetail?: boolean;
   // 一覧を持つ画面だけが、詳細の再確認に先立って読取結果を通知する。
   observeList?: (receive: (data: ListData) => void) => () => void;
   reload: (reason?: "saved" | "update" | "verify", current?: () => boolean, change?: ListChange) => Promise<void>;

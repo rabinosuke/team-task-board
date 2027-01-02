@@ -1,11 +1,12 @@
+import { hasLineBreak } from "@team-task-board/contracts/employee-registration";
 import { attachmentLabel } from "../board/ticket-attachments";
 import AssigneeOptions from "../board/assignee-options";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type RefObject } from "react";
 import { requestActions, type Decision, type RequestDetail } from "@team-task-board/board-contracts/requests";
 import {
   ATTACHMENT_ACCEPT, ATTACHMENT_COUNT_ERROR, ATTACHMENT_LABELS, MAX_ATTACHMENTS, MAX_ATTACHMENT_MB, checkAttachments,
 } from "@team-task-board/board-contracts/attachments";
-import { checkTicketContent } from "@team-task-board/board-contracts/tickets";
+import { checkTicketContent, EDIT_FIELDS } from "@team-task-board/board-contracts/tickets";
 import TicketContentFields from "../board/ticket-content-fields";
 
 type Action = Decision["action"] | "resubmit";
@@ -17,16 +18,17 @@ const names: Record<Action, string> = {
 };
 
 type Props = {
+  formRef: RefObject<HTMLFormElement | null>;
   draft: FormData | null;
+  previousAttachmentIds?: string[];
   viewerEmployeeId: string;
   detail: RequestDetail;
   saving: boolean;
   save: (input: Decision | FormData, action: Action) => Promise<void>;
 };
 
-export default function RequestActions({ draft, viewerEmployeeId, detail, saving, save }: Props) {
+export default function RequestActions({ formRef, draft, previousAttachmentIds, viewerEmployeeId, detail, saving, save }: Props) {
   const formId = useId();
-  const formRef = useRef<HTMLFormElement>(null);
   const [assigned, setAssigned] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [mode, setMode] = useState<Action | null>(null);
@@ -38,24 +40,38 @@ export default function RequestActions({ draft, viewerEmployeeId, detail, saving
   const action = mode ?? (allowed.approve ? "approve" : allowed.resubmit ? "resubmit" : allowed.reject ? "reject" : "withdraw");
   const reasonRequired = action === "return" || action === "reject";
 
+  // 送信後の新しいIDだけでは、今回の添付か別画面の追加かを区別できない。
+  const separateFiles = draft?.has("attachments") && previousAttachmentIds &&
+    attachments.some(file => !previousAttachmentIds.includes(file.id));
+
   function restore() {
     const form = formRef.current;
     if (!form || !draft) return;
     // 最新の版は維持する。削除対象は現在も存在する添付IDだけ復元する。
-    for (const field of ["title", "description", "dueDate"]) {
+    for (const field of EDIT_FIELDS) {
       const control = form.elements.namedItem(field);
       if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
         control.value = String(draft.get(field) ?? "");
       }
     }
+    if (separateFiles) {
+      setError("");
+      return;
+    }
     const selected = new Set(draft.getAll("remove"));
     for (const input of form.querySelectorAll<HTMLInputElement>('input[name="remove"]')) {
       input.checked = selected.has(input.value);
     }
+    restoreFiles();
+  }
+
+  function restoreFiles() {
+    const form = formRef.current;
+    if (!form || !draft) return;
     const input = form.elements.namedItem("attachments");
     if (input instanceof HTMLInputElement) {
       const selection = new DataTransfer();
-      for (const file of draft.getAll("attachments")) if (file instanceof File) selection.items.add(file);
+      for (const file of draft.getAll("attachments")) if (file instanceof File && file.name) selection.items.add(file);
       input.files = selection.files;
     }
     setError("");
@@ -127,8 +143,15 @@ export default function RequestActions({ draft, viewerEmployeeId, detail, saving
         {action === "resubmit" && (
           <>
             <h3 className="font-semibold">内容を修正して再提出</h3>
-            {draft && <button className={secondary} type="button" onClick={restore}>入力と添付を復元</button>}
-            <TicketContentFields formId={formId} initial={detail} />
+            {draft && (separateFiles ? (
+              <div className="space-y-2 rounded-lg border p-3 text-sm">
+                <p>送信した資料がすでに登録されている可能性があります。現在の添付資料を確認してください。</p>
+                <button className={secondary} type="button" onClick={restore}>入力だけを復元</button>
+                <button className={secondary} type="button" onClick={restoreFiles}>送信時のファイルを追加欄に戻す</button>
+              </div>
+            ) : <button className={secondary} type="button" onClick={restore}>入力と添付を復元</button>)}
+            {/* 1行欄に旧値を代入すると改行が消えるため、復元前に欄を決める。 */}
+            <TicketContentFields formId={formId} initial={detail} multilineTitle={hasLineBreak(String(draft?.get("title") ?? ""))} />
             {attachments.length > 0 && <p className="mt-4 text-sm">差し替える資料は削除にチェックし、新しい資料を選んでください。</p>}
             {attachments.map(file => (
               <label key={file.id} className="mt-2 flex items-center gap-2 text-sm wrap-anywhere">

@@ -19,7 +19,7 @@ export default function TicketEditForm({ formRef, ticket, initial, saving, error
 
   useEffect(() => {
     const title = formRef.current?.elements.namedItem("title");
-    if (title instanceof HTMLInputElement) title.focus();
+    if (title instanceof HTMLInputElement || title instanceof HTMLTextAreaElement) title.focus();
   }, [formRef]);
 
   return (
@@ -32,11 +32,11 @@ export default function TicketEditForm({ formRef, ticket, initial, saving, error
         event.preventDefault();
         if (saving) return;
         const form = event.currentTarget;
-        const checked = checkTicketContent(readEditContent(form), ticket);
+        const checked = checkTicketContent(readEditContent(form, initial), ticket);
         if (!checked.ok) {
           setValidation(checked.message);
-          const title = form.elements.namedItem("title");
-          if (title instanceof HTMLInputElement && !title.value.trim()) title.focus();
+          const field = form.elements.namedItem(checked.field);
+          if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.focus();
           return;
         }
         if (form.reportValidity()) onSave(checked.value);

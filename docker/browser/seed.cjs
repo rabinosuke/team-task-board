@@ -40,7 +40,7 @@ async function seed() {
       [operator, operator + "@example.test"]);
     await db.query("INSERT INTO companies (id,company_code,name,created_by_operator_id) VALUES ($1,$2,'検証用',$3)",
       [company, BROWSER_TEST_CODE, operator]);
-    await db.query("INSERT INTO teams (id,company_id,name,creation_mode,last_ticket_no) VALUES ($1,$2,'画面回帰テスト','approval_required',2)",
+    await db.query("INSERT INTO teams (id,company_id,name,creation_mode,last_ticket_no) VALUES ($1,$2,'画面回帰テスト','approval_required',4)",
       [team, company]);
     const leader = randomUUID();
     for (const code of ["leader", "second", "one", "two"]) {
@@ -62,6 +62,24 @@ async function seed() {
     await db.query(`INSERT INTO employee_auth_tokens (employee_id,purpose,token_hash,created_at,expires_at)
       VALUES ($1,'invite',$2,now()-interval '2 days',now()-interval '1 day')`, [waiting, randomUUID()]);
     await seedFormerMember(db, company, team, leader, hash);
+    // 単一行の検査を導入する前のタイトル。通常のボードには出ない完了済みのデータで確認する。
+    const legacy = randomUUID();
+    await db.query(`INSERT INTO tickets (id,team_id,ticket_no,created_by_employee_id,title,approval_status,work_status,completed_at,created_at)
+      VALUES ($1,$2,3,$3,$4,'not_required','done',now()-interval '15 days',now()-interval '16 days')`,
+      [legacy, team, leader, "既存\nタイトル"]);
+    await db.query(`INSERT INTO ticket_events (ticket_id,actor_employee_id,event_type,occurred_at,before_values,after_values)
+      VALUES ($1,$2,'created',now()-interval '16 days',NULL,NULL),
+      ($1,$2,'status_changed',now()-interval '15 days',$3,$4)`,
+      [legacy, leader, { workStatus: "todo" }, { workStatus: "done" }]);
+    // 旧形式の差し戻し申請。最新版のタイトルが1行でも、本人の下書きは2行のまま復元する。
+    const application = randomUUID();
+    const author = (await db.query("SELECT id FROM employees WHERE company_id=$1 AND employee_code='one'", [company])).rows[0].id;
+    await db.query('INSERT INTO tickets (id,team_id,ticket_no,created_by_employee_id,title,approval_status,work_status,created_at,updated_at) ' +
+      "VALUES ($1,$2,4,$3,$4,'returned',NULL,now()-interval '3 days',now()-interval '2 days')",
+      [application, team, author, "旧行A\n旧行B"]);
+    await db.query('INSERT INTO ticket_events(ticket_id,actor_employee_id,event_type,occurred_at,reason) ' +
+      "VALUES ($1,$2,'requested',now()-interval '3 days',NULL), ($1,$3,'returned',now()-interval '2 days','再確認')",
+      [application, author, leader]);
     await db.query("COMMIT");
   } catch (error) {
     await db.query("ROLLBACK");

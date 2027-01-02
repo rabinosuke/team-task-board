@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTeamDialog } from "@/app/use-team-dialog";
 import { useRouter } from "next/navigation";
 import { previousActionEnded, useOpenDetail, useTeamAccess } from "../../team-access";
+import { readDraft, retainDraft } from "./request-draft";
 import type { Decision, RequestDetail } from "@team-task-board/board-contracts/requests";
 import TicketAttachments from "../board/ticket-attachments";
 import TicketTime from "../board/ticket-time";
@@ -22,11 +23,14 @@ type Props = { viewerEmployeeId: string; teamId: string; id: string; onClose: ()
 export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: Props) {
   const router = useRouter();
   const dialog = useTeamDialog(true);
-  const { reload, checkpoint } = useTeamAccess();
-  const [operation, setOperation] = useState(0);
+  const { reload, checkpoint, observeList } = useTeamAccess();
+  const submission = useRef<FormData | null>(null);
+  // 再提出の成否が分からない間は、送信元の版とその時点の添付IDを残す。
+  const [unconfirmed, setUnconfirmed] = useState<{ version: string; attachmentIds: string[] } | null>(null);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<FormData | null>(null);
   const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
 
@@ -36,38 +40,63 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
     dialog.current.close();
     onClose();
   }
-  const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    error: boolean; message: string; saved?: Pick<RequestDetail, "status" | "version">;
+  } | null>(null);
+  // 表示中の一覧で次の状態を確認したら、詳細の再試行後も旧案内を戻さない。
+  useLayoutEffect(() => observeList?.(data => {
+    if (!("requests" in data)) return;
+    const row = data.requests.find(item => item.id === id);
+    setNotice(previous => previous?.saved && previous.saved.status !== row?.status ? null : previous);
+  }), [id, observeList]);
+
+  function keepInput() {
+    const input = readDraft(formRef.current, submission.current);
+    if (input) setDraft(input);
+  }
   const reason = detail?.events.findLast(event => event.eventType === detail.status)?.reason;
 
   useOpenDetail(id, attempt, async (signal, verifying) => {
     const result = await requestDetail(teamId, id, signal);
     if (signal.aborted) return;
     if (result.detail) {
-      setDetail(result.detail);
+      const next = result.detail;
+      if (!retainDraft(next)) {
+        setDraft(null);
+        setUnconfirmed(null);
+      } else if (detail?.mine && detail.status === "returned" && next.version !== detail.version) {
+        keepInput();
+      }
+      setNotice(previous => previous?.saved && previous.saved.version !== next.version ? null : previous);
+      setDetail(next);
       setSavedWithoutDetail(false);
-      if (!result.detail.mine || result.detail.status !== "returned") setDraft(null);
       if (verifying && savedWithoutDetail) setNotice({ error: false, message: "保存しました。" });
     } else if (result.status === 401) {
       return "expired";
     } else {
       if (verifying && result.status !== 403 && result.status !== 404) throw new Error(result.message);
       setDetail(null);
-      setDraft(null);
+      if (result.status === 403 || result.status === 404) {
+        setDraft(null);
+        setUnconfirmed(null);
+      }
       setNotice({ error: true, message: result.message });
       if (!verifying && result.status === 404) void reload();
     }
   }, () => setNotice({ error: true, message: "申請を読み込めませんでした。" }));
 
   function unavailable() {
-    // 申請・添付の閲覧権限が変わった場合は、前に取得した内容を画面に残さない。
+    // 資料だけが削除された場合に備える。申請の閲覧を再確認するまで下書きも表示しない。
+    if (detail?.mine && detail.status === "returned") keepInput();
     setDetail(null);
     setNotice({ error: true, message: "申請または添付資料を表示できなくなりました。" });
     void reload();
   }
 
   async function save(input: Decision | FormData, action: keyof typeof saved) {
-    if (saving || !dialog.current?.open) return;
+    if (saving || !dialog.current?.open || !detail) return;
     const sameLogin = checkpoint();
+    submission.current = input instanceof FormData ? input : null;
     setSaving(true);
     setNotice(null);
     try {
@@ -75,37 +104,51 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
       // 再確認による一時的な非表示では保存結果を破棄しない。
       if (!dialog.current) return;
       if ((result.status === 401 || result.status === 403) && !sameLogin()) {
-        setOperation(n => n + 1);
-        setDraft(null);
+        // 旧応答は終了させ、同じ本人の同じ版に残っている入力は初期化しない。
         setNotice({ error: true, message: previousActionEnded });
         return;
       }
       if (result.status === 204) {
         setDraft(null);
+        setUnconfirmed(null);
         setSavedWithoutDetail(true);
         setDetail(null);
         setNotice({ error: false, message: "保存しました。最新の申請を再読み込みしてください。" });
         void reload("saved", sameLogin);
       } else if (result.detail) {
-        setDraft(result.status === 409 && input instanceof FormData ? input : null);
+        if (result.status === 409 && input instanceof FormData && retainDraft(result.detail)) {
+          setDraft(input);
+          // 同じ版の再試行が競合しても、直前の送信が未確定なら添付を自動で戻さない。
+          if (unconfirmed?.version !== detail.version) setUnconfirmed(null);
+        } else if (result.status === 200 || !retainDraft(result.detail)) {
+          setDraft(null);
+          setUnconfirmed(null);
+        }
         if (sameLogin()) setDetail(result.detail);
         setNotice(result.status === 409
           ? { error: true, message: "申請が更新されています。最新の内容を確認してください。" }
-          : { error: false, message: saved[action] });
+          : { error: false, message: saved[action], saved: { version: result.detail.version, status: result.detail.status } });
         void reload(result.status === 200 ? "saved" : "update", sameLogin);
       } else if (result.status === 401) {
         router.replace("/login");
       } else {
         if (result.status === 403 || result.status === 404) {
           setDetail(null);
+          setDraft(null);
+          setUnconfirmed(null);
           void reload();
         }
         setNotice({ error: true, message: result.message });
       }
     } catch {
       if (!dialog.current) return;
+      if (input instanceof FormData) {
+        setUnconfirmed({ version: detail.version, attachmentIds: detail.attachments.map(file => file.id) });
+        setDraft(input);
+      }
       setNotice({ error: true, message: "保存結果を確認できませんでした。再送する前に一覧を更新してください。" });
     } finally {
+      submission.current = null;
       setSaving(false);
       dialog.current?.scrollTo(0, 0);
     }
@@ -157,18 +200,19 @@ export default function RequestPanel({ viewerEmployeeId, teamId, id, onClose }: 
           </div>
           <TicketAttachments source="requests" teamId={teamId} ticketId={id}
             attachments={detail.attachments} canAdd={false} onUnavailable={unavailable} saving={saving} notice={null} clearNotice={() => setNotice(null)} />
-          {draft && (
+          {draft && retainDraft(detail) && (
             <details className="rounded-lg border p-3 text-sm" open>
-              <summary>再提出されなかった入力内容</summary>
-              <p className="mt-2">{String(draft.get("title"))}</p>
+              <summary>{unconfirmed || saving ? "再提出時の入力内容" : "再提出されなかった入力内容"}</summary>
+              <p className="mt-2 whitespace-pre-wrap">{String(draft.get("title"))}</p>
               <p className="whitespace-pre-wrap">{String(draft.get("description") || "説明なし")}</p>
               <p>{String(draft.get("dueDate") || "期限なし")}</p>
               {draft.getAll("attachments").map((file, i) => file instanceof File &&
-                <p key={i}>追加予定　{file.name}（{file.size} B）</p>)}
+                <p key={i}>{unconfirmed ? "送信時の添付" : "追加予定"}　{file.name}（{file.size} B）</p>)}
               <p>削除予定　{draft.getAll("remove").length}件。最新の資料と照合してください。</p>
             </details>
           )}
-          <RequestActions draft={draft} viewerEmployeeId={viewerEmployeeId} key={detail.version + "/" + operation + "/" + detail.applicantActive} detail={detail} saving={saving} save={save} />
+          <RequestActions formRef={formRef} draft={draft} previousAttachmentIds={unconfirmed?.attachmentIds}
+            viewerEmployeeId={viewerEmployeeId} key={detail.version + "/" + detail.applicantActive} detail={detail} saving={saving} save={save} />
           <RequestHistory events={detail.events} />
         </div>
       )}

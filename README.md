@@ -225,6 +225,12 @@ docker compose run --rm --no-deps -T \
 
 ### ブラウザ回帰テスト
 
+[応答喪失後の再操作の確認表](docs/basic-design.md#応答喪失後の再操作の確認表)の[試験](frontend/test/ticket-next-action.mjs)は、下記の環境を準備してから `bash docker/browser/check.sh --test-name-pattern='^再操作・'` で実行できます。再提出後の添付件数、別操作を挟んだ手動再送、権限を再付与した場合の起票案内、期限編集後の復元を確認します。
+
+再提出の通信断とHTTPエラーに絞る場合は `bash docker/browser/check.sh --test-name-pattern='^再操作・再提出の保存'` を実行します。テスト用DBで更新を確認した後にブラウザへの応答だけを502・504などに差し替え、再差し戻し後に本文だけを直して再提出しても添付IDと件数が変わらないことを確認します。保存前の413・503も比較します。
+
+[保存と再表示の追加確認表](docs/basic-design.md#保存と再表示の追加確認表)のケースは、下記の環境を準備してから `bash docker/browser/check.sh --test-name-pattern='^復帰確認・|^一覧と詳細の復帰・再ログイン後に旧401を受け取る 起票'` で実行できます。[復帰時の試験](frontend/test/ticket-recovery.mjs)は既存のテストと同じログイン・画面操作を使います。
+
 [検証用スクリプト](docker/browser/check.sh)が[専用のCompose設定](docker/compose.browser.yaml)で一時的なプロジェクトを作り、空のテストDBに移行を適用します。3アプリの本番ビルドとNginxを使い、[Chromeでの確認](frontend/test/tickets.browser.mjs)が終わったらそのテスト用DBとビルド用ボリュームを片付けます。普段の開発DB・添付保存先は使いません。
 
 - 初回セットアップ済みのリポジトリで、Docker Compose 2.24.4以降、Bash、curl、Node.js 24、Chrome、Playwrightを使用します。localhostの3407番と、テスト専用の受信箱に使う8407番を空けます。
@@ -237,6 +243,8 @@ NODE_PATH="$HOME/.cache/team-task-board-browser/node_modules" bash docker/browse
 ```
 
 共通の型と入力検査は `docker compose exec -T -w /workspace/packages/contracts frontend pnpm run test` で確認します。Vitestの後にNode.jsで招待・再設定・社員登録・サーバー向けの公開名を直接読み込みます。
+
+[保存と復帰・連続操作・旧データを組み合わせた確認](docs/basic-design.md#操作が重なったときの確認表)は `bash docker/browser/check.sh --test-name-pattern='^全体確認・'` で実行できます。テストDBに旧形式のタイトルを用意し、他項目だけを編集しても値と履歴が変わらないことを確認します。
 
 [並び順の確認表](docs/board-sort.md#実装前の確認表)と[別操作が重なる場合](docs/board-sort.md#並び順の保存と他の操作が重なる場合)に対応する26件は `bash docker/browser/check.sh --test-name-pattern='^カードの並び順・'` で実行できます。[ドラッグと詳細の取得失敗](docs/board-sort.md#ドラッグとの重複と詳細の取得失敗)の8件に絞るときは、条件を `'^カードの並び順・再確認・'` に変更します。
 

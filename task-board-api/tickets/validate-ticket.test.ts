@@ -83,3 +83,19 @@ test("本文の上限はUTF-8バイトで測る。改行形式で合否を変え
   expect(checkTicketContent(over).ok).toBe(false);
   expect(checkTicketContent(over, { ...over, description: over.description + "!" }).ok).toBe(true);
 });
+
+test("新しいタイトルの改行は空白除去の前に拒否し、既存の改行入りタイトルはそのまま保持できる", async () => {
+  const original = { title: "旧タイトル", description: null, dueDate: null };
+  for (const newline of ["\r", "\n", "\r\n", "\u2028", "\u2029"]) {
+    for (const title of [newline + "題", "前" + newline + "後", "題" + newline]) {
+      const input = { ...original, title, description: "説明\n2行目" };
+      expect(checkTicketContent(input, original).ok).toBe(false);
+      expect(checkTicketContent(input, { ...original, title })).toEqual({ ok: true, value: input });
+      const form = new FormData();
+      form.set("title", title);
+      for (const mode of ["request", "direct"] as const) {
+        expect(await validateTicket(form, { mode, canAssign: false })).toMatchObject({ ok: false, status: 400 });
+      }
+    }
+  }
+});

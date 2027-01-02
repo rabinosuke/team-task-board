@@ -322,7 +322,7 @@ erDiagram
 | チーム内チケット番号 | `ticket_no` | 整数 | ○ | `UNIQUE (team_id, ticket_no)` |
 | 起票者 | `created_by_employee_id` | ID | ○ | 直接起票した人、または申請者 |
 | 担当者 | `assignee_employee_id` | ID | — | 未割当の場合は空欄 |
-| タイトル | `title` | 文字列 | ○ | 空文字は不可 |
+| タイトル | `title` | 文字列 | ○ | 空文字は不可。[新規入力と変更はAPIで1行に制限](basic-design.md#新規起票起票申請の入力項目)。既存の改行入りタイトルの一括変換は行わない |
 | 説明 | `description` | 文字列 | — | チケット詳細に表示 |
 | 期限 | `due_on` | 日付 | — | 日付単位で指定 |
 | 申請の状態 | `approval_status` | 区分 | ○ | 承認不要・承認待ち・差し戻し・承認済み・取り下げ済み・却下 |

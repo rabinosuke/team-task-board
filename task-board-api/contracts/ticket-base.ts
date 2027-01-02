@@ -43,6 +43,21 @@ export function isAssigneeOption(
     typeof value.fullName === "string"
   );
 }
+
+// 起票・承認・詳細で同じ内部IDを二度選べないようにする。現在の担当者も候補から除く。
+export function isAssigneeOptions(value: unknown, current: string | null = null): value is AssigneeOption[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  if (current) ids.add(current.toLowerCase());
+  for (const option of value) {
+    if (!isAssigneeOption(option)) return false;
+    const id = option.employeeId.toLowerCase();
+    if (ids.has(id)) return false;
+    ids.add(id);
+  }
+  return true;
+}
+
 export type BoardTicket = {
   id: string;
   workStatus: WorkStatus;

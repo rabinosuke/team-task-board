@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { preventRepeatedClick } from "@/app/prevent-repeated-action";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BoardColumn, BoardResponse } from "@team-task-board/board-contracts/tickets";
 import { TeamName } from "@/app/teams/team-name";
 import { TeamRoleBadge } from "@/app/team-role";
 import { filterColumns, groupByAssignee, type AssigneeFilter } from "./board-view";
 import { statusColors } from "./ticket-status";
+import { useListFocus } from "../use-list-focus";
 import { useTicketDrag } from "./use-ticket-drag";
 import BoardSort from "./board-sort";
 import TicketCard from "./ticket-card";
@@ -80,8 +82,10 @@ const rowGrid = "grid gap-3 md:grid-cols-[8rem_repeat(3,minmax(0,1fr))]";
 export default function TicketBoard({ team, columns, sortOrder }: BoardResponse) {
   const { viewerEmployeeId, ticketPermissions } = team;
   const [filter, setFilter] = useState<AssigneeFilter>("all");
+  const [filterChange, setFilterChange] = useState(0);
   const [view, setView] = useState<"normal" | "assignee">("normal");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const returnFocus = useListFocus(columns);
   const boardRef = useRef<HTMLDivElement>(null);
   const statusLabels = Object.fromEntries(columns.map((column) => [column.workStatus, column.label]));
   const drag = useTicketDrag(team.teamId, statusLabels);
@@ -105,11 +109,12 @@ export default function TicketBoard({ team, columns, sortOrder }: BoardResponse)
   function closeDetail() {
     setSelectedId(null);
     // カードが絞り込みから外れた場合は、選択中の絞り込みにフォーカスを戻す。
-    const board = boardRef.current;
-    if (!board || !selectedId) return;
-    const card = board.querySelector<HTMLButtonElement>(`[data-ticket-id="${selectedId}"]`);
-    const activeFilter = board.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-    (card ?? activeFilter)?.focus();
+    returnFocus(() => {
+      const board = boardRef.current;
+      if (!board || !selectedId) return null;
+      return board.querySelector<HTMLButtonElement>(`[data-ticket-id="${selectedId}"]:enabled`)
+        ?? board.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    });
   }
 
   function renderCards(column: BoardColumn) {
@@ -140,7 +145,7 @@ export default function TicketBoard({ team, columns, sortOrder }: BoardResponse)
   }
 
   return (
-    <div ref={boardRef}>
+    <div ref={boardRef} onClickCapture={preventRepeatedClick}>
       <header className="mt-6 flex flex-wrap items-center gap-3">
         <h1 className="min-w-0 text-2xl font-bold"><TeamName name={team.name} /></h1>
         <TeamRoleBadge role={team.role} />
@@ -186,22 +191,24 @@ export default function TicketBoard({ team, columns, sortOrder }: BoardResponse)
               チーム設定
             </a>
           )}
-          {ticketPermissions.mode !== "forbidden" && (
-            <TicketForm
-              key={selectedId ?? filter}
-              teamId={team.teamId}
-              mode={ticketPermissions.mode}
-              canAssign={ticketPermissions.canAssign}
-              assigneeOptions={team.assigneeOptions}
-              viewerEmployeeId={viewerEmployeeId}
-              filter={filter}
-            />
-          )}
+          <TicketForm
+            noticeKey={selectedId + "/" + filterChange}
+            setFilter={setFilter}
+            teamId={team.teamId}
+            mode={ticketPermissions.mode}
+            canAssign={ticketPermissions.canAssign}
+            assigneeOptions={team.assigneeOptions}
+            viewerEmployeeId={viewerEmployeeId}
+            filter={filter}
+          />
         </div>
       </header>
 
       <div className="my-6 flex flex-wrap items-center justify-between gap-3">
-        <Choices label="絞り込み" options={filters} value={filter} onChange={setFilter} />
+        <Choices label="絞り込み" options={filters} value={filter} onChange={next => {
+          if (next !== filter) setFilterChange(n => n + 1);
+          setFilter(next);
+        }} />
         <Choices label="表示方法" options={views} value={view} onChange={setView} />
         <BoardSort teamId={team.teamId} viewerEmployeeId={viewerEmployeeId} sortOrder={sortOrder} disabled={drag.busy} />
       </div>
